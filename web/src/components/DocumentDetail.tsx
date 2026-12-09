@@ -6,7 +6,7 @@ import {
   type DocumentDetail as DocumentDetailRecord,
   type Extraction,
 } from "../lib/api";
-import { formatConfidence, formatDocType } from "../lib/format";
+import { confidenceTitle, formatConfidence, formatDocType, storedTitle } from "../lib/format";
 import Pill from "./Pill";
 import ReviewFlag from "./ReviewFlag";
 import StatusMessage from "./StatusMessage";
@@ -135,6 +135,7 @@ export default function DocumentDetail({ docId }: { docId: number }) {
 
   const canExtract = doc.doc_type !== null;
   const confidence = formatConfidence(doc.confidence);
+  const docType = formatDocType(doc.doc_type);
   const { expectedRows, extraRows } = splitFieldRows(doc.expected_fields, doc.extractions);
   const lastRun = doc.extractions[doc.extractions.length - 1];
 
@@ -144,8 +145,8 @@ export default function DocumentDetail({ docId }: { docId: number }) {
 
       <div className="detail-meta">
         <span><code>{doc.filename}</code></span>
-        <span>Type: {formatDocType(doc.doc_type)}</span>
-        <span>
+        <span title={storedTitle(doc.doc_type, docType)}>Type: {docType}</span>
+        <span title={confidenceTitle(confidence)}>
           Confidence: {confidence.label}
           <ReviewFlag needsReview={doc.needs_review} />
         </span>
