@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loan Intake Triage — Upgrade Analysis</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5f6b77; --line:#dfe5ea; --bg:#f6f8fa; --card:#fff;
+          --accent:#2f6f8f; --bad:#9b3b3b; --ok:#2e6b3f; --warn:#a8562a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  nav { position:fixed; inset:0 auto 0 0; width:230px; background:#1b2430; color:#cfd8e0; padding:20px 0; overflow:auto; }
+  nav h1 { font-size:.85rem; letter-spacing:.08em; text-transform:uppercase; color:#fff; margin:0 18px 14px; }
+  nav a { display:block; padding:7px 18px; color:#cfd8e0; text-decoration:none; font-size:14px; border-left:3px solid transparent; }
+  nav a:hover { background:#24303d; }
+  nav a.on { background:#24303d; border-left-color:#7fb3cf; color:#fff; }
+  nav .grp { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#7f8b97; margin:14px 18px 4px; }
+  main { margin-left:230px; padding:32px 44px 80px; max-width:1100px; }
+  section { display:none; } section.on { display:block; }
+  h2 { font-size:1.5rem; margin:0 0 4px; } h3 { margin:28px 0 8px; font-size:1.05rem; }
+  .meta { color:var(--muted); margin:0 0 20px; }
+  pre { background:#0f1720; color:#d9e2ea; padding:14px 16px; border-radius:4px; overflow:auto; font-size:12.5px; line-height:1.45; }
+  code { font-family:ui-monospace,Menlo,monospace; font-size:.88em; background:#eceff2; padding:1px 4px; border-radius:2px; }
+  pre code { background:none; padding:0; }
+  table { border-collapse:collapse; width:100%; background:var(--card); font-size:14px; margin:8px 0; }
+  th,td { border:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:#eef2f5; font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:14px 18px; margin:12px 0; }
+  .rec { border-left:4px solid var(--ok); } .gap { border-left:4px solid var(--bad); } .note { border-left:4px solid var(--warn); }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:2px; background:#e3edf3; color:var(--accent); margin-right:4px; text-transform:uppercase; letter-spacing:.04em; }
+  .tag.r { background:#e3f1e6; color:var(--ok); }
+  ul { padding-left:20px; } li { margin:3px 0; }
+</style>
+</head>
+<body>
+<nav>
+  <h1>Upgrade Analysis</h1>
+  <div class="grp">Project</div>
+  <a href="#overview">Overview &amp; flow</a>
+  <a href="#data">Data model &amp; seed traps</a>
+  <a href="#plan">Delivery plan</a>
+  <div class="grp">Tickets</div>
+  <a href="#api-01">API-01 Missing-docs report</a>
+  <a href="#api-04">API-04 Fenced JSON parse</a>
+  <a href="#data-02">DATA-02 Duplicates</a>
+  <a href="#perf-01">PERF-01 DB connections</a>
+  <a href="#ui-02">UI-02 Document detail</a>
+  <a href="#ui-03">UI-03 Raw values on screen</a>
+  <div class="grp">Extra</div>
+  <a href="#extra">Untracked defects</a>
+</nav>
+
+<main>
+
+<!-- ============================================================ OVERVIEW -->
+<section id="overview">
+  <h2>Loan Intake Triage — core flow</h2>
+  <p class="meta">FastAPI + psycopg (no pool) + Postgres 16, React/Vite front end. Offline keyword/regex path by default; Anthropic live path when <code>ANTHROPIC_API_KEY</code> is set.</p>
+
+<pre><code>  web (React, :5173)                         api (FastAPI, :8000)                          db (Postgres)
+  ───────────────────                        ─────────────────────                        ─────────────
+  App.tsx
+   ├─ listLoans() ───────── GET /loans ────▶ routes/loans.list_loans ─────────────────▶ loan_file ⟕ document
+   ├─ getLoan(id) ───────── GET /loans/{id} ▶ routes/loans.get_loan ──────────────────▶ loan_file, document
+   ├─ getMissing(id) ────── GET /loans/{id}/missing
+   │                                        ▶ routes/loans.missing_documents
+   │                                            required = checklist_item(product)   ─▶ checklist_item
+   │                                            present  = DISTINCT document.doc_type ─▶ document
+   │                                            missing  = required − present
+   └─ classifyPending() ─── POST /documents/classify-pending
+                                            ▶ services/classifier.classify_pending
+                                                for each unclassified doc:
+                                                  classify_document(id)
+                                                    ├─ db.query(SELECT doc)           ─▶ (new connection)
+                                                    ├─ offline.classify(content)  ── or ── _classify_with_model → json.loads
+                                                    └─ db.execute(UPDATE doc)         ─▶ (new connection)
+
+  (no UI)               GET  /documents/{id}         ▶ document + extraction rows
+  (no UI)               POST /documents/{id}/extract ▶ services/extractor.extract_fields
+                                                         offline.extract  ── or ── _extract_with_model → parse_model_json
+                                                         INSERT extraction (append, never replace)</code></pre>
+
+  <h3>Where each ticket lands</h3>
+<pre><code>  ┌──────────── web ────────────┐   ┌──────────────── api ────────────────────┐   ┌──── db ────┐
+  │ LoanList / DocumentList     │   │ routes/loans.missing   ◀── API-01       │   │ loan_file  │
+  │   ◀── UI-03 (formatting,    │   │ routes/documents       ◀── UI-02 (gaps) │   │ document   │◀─ DATA-02
+  │        loading, errors)     │   │ services/classifier    ◀── API-04       │   │ extraction │   (dupes)
+  │ DocumentDetail (new)        │   │ services/extractor     ◀── API-04/UI-02 │   │ checklist  │
+  │   ◀── UI-02                 │   │ db.py                  ◀── PERF-01      │   └────────────┘
+  └─────────────────────────────┘   └─────────────────────────────────────────┘</code></pre>
+
+  <div class="card note"><b>Constraint honoured everywhere:</b> no schema or data changes. <code>.env</code> not read. No image rebuilds — so no new Python/npm dependencies on any branch (a new dep would need <code>docker compose up --build</code>).</div>
+</section>
+
+<!-- ============================================================ DATA -->
+<section id="data">
+  <h2>Data model &amp; the traps in the seed</h2>
+  <p class="meta">Read from <code>db/01_schema.sql</code> and <code>db/02_seed.sql</code> only.</p>
+<pre><code>  loan_file 1───* document 1───* extraction
+     │ product ('reverse'|'forward'|NULL)       doc_type NULL until classified
+     │ status  (free text, drifted)             confidence TEXT ('0.94' | '88%' | '0.9' | NULL)
+     ▼
+  checklist_item (product, doc_type, required)   ← drives the missing report</code></pre>
+  <table>
+    <tr><th>Seed fact</th><th>Ticket it feeds</th></tr>
+    <tr><td>LF-10027: <code>product = NULL</code>, one pay stub, one unclassified servicer letter</td><td>API-01</td></tr>
+    <tr><td>LF-10031: three byte-identical bank statements, <code>upload.pdf</code> / <code>(1)</code> / <code>(2)</code></td><td>DATA-02</td></tr>
+    <tr><td>LF-10021: <code>scan_0002.pdf</code> and <code>first_meridian_july.pdf</code> — same content, different name, 6 days apart</td><td>DATA-02</td></tr>
+    <tr><td>LF-10025: <code>stub1.pdf</code> / <code>stub2.pdf</code> — identical amounts but <b>different pay dates</b> (a legitimate pair, the false-positive trap)</td><td>DATA-02</td></tr>
+    <tr><td>Status values: <code>pending</code>, <code>Pending</code>, <code>PENDING</code>, <code>in_review</code>, <code>In Review</code>, <code>complete</code>, <code>Complete</code>, <code>NULL</code></td><td>UI-03</td></tr>
+    <tr><td>Confidence: <code>0.94</code>, <code>88%</code>, <code>95%</code>, <code>0.9</code>, <code>NULL</code></td><td>UI-03</td></tr>
+    <tr><td>42 documents in total, 3 unclassified (more after <code>/admin/reset-classifications</code>)</td><td>PERF-01</td></tr>
+    <tr><td>22 extraction rows; doc 15 has a field <code>status=CANCELLED</code> not in any field list</td><td>UI-02</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ PLAN -->
+<section id="plan">
+  <h2>Delivery plan</h2>
+  <p class="meta">One git worktree + branch per ticket, each worked by its own Claude Haiku 5.5 subagent, in parallel.</p>
+<pre><code>  main (2448ea7)
+    ├── API-01   ../moom-ai-take-home-worktrees/API-01   ─┐
+    ├── API-04   ../moom-ai-take-home-worktrees/API-04    │  each: code + tests + notes/&lt;ID&gt;.md
+    ├── DATA-02  ../moom-ai-take-home-worktrees/DATA-02   │  one commit per branch
+    ├── PERF-01  ../moom-ai-take-home-worktrees/PERF-01   │
+    ├── UI-02    ../moom-ai-take-home-worktrees/UI-02     │
+    └── UI-03    ../moom-ai-take-home-worktrees/UI-03    ─┘
+
+  Testing a worktree without touching main or rebuilding:
+    docker compose cp &lt;worktree&gt;/api/. api:/tmp/&lt;ID&gt;
+    docker compose exec -w /tmp/&lt;ID&gt; api pytest -p no:cacheprovider
+  (the api container bind-mounts main's ./api at /srv, so tests run from a copy)
+
+  Web branches: copy web/ into the web container and run tsc --noEmit against /srv/node_modules.</code></pre>
+  <div class="card note">UI-02 and UI-03 both touch <code>web/src/lib/api.ts</code> and <code>DocumentList.tsx</code>; expect a small merge conflict if both land. API tests mock <code>app.db</code> so no test writes to the database.</div>
+</section>
+
+<!-- ============================================================ API-01 -->
+<section id="api-01">
+  <h2>API-01 — Missing-documents report says an incomplete file is complete</h2>
+  <p class="meta"><span class="tag">api</span><span class="tag">small</span> <code>api/app/routes/loans.py:40-70</code></p>
+
+  <h3>Disconnect</h3>
+<pre><code>  LF-10027  product = NULL
+     │
+     ▼
+  SELECT doc_type FROM checklist_item WHERE product = NULL   ← SQL: "= NULL" is never true
+     │                                                         → required = []
+     ▼
+  present = {'pay_stub', None}                               ← unclassified doc counted as a type
+     │
+     ▼
+  missing = [] − anything = []   ───▶  UI shows nothing missing  ("complete")</code></pre>
+  <div class="card gap">
+    Two independent bugs, one shape: <b>"no information" collapses into "no problems"</b>.
+    <ul>
+      <li>Unknown product ⇒ empty checklist ⇒ vacuously complete.</li>
+      <li>Unclassified documents are silently ignored (their <code>NULL</code> type matches nothing), so a file can't express "we haven't looked yet".</li>
+      <li>The response has no field that distinguishes <i>passes</i> from <i>cannot be evaluated</i>.</li>
+    </ul>
+  </div>
+
+  <h3>Options</h3>
+  <table>
+    <tr><th>Option</th><th>Pros</th><th>Cons</th></tr>
+    <tr><td>A. Return 4xx when product is NULL</td><td>Trivial</td><td>Hides the useful partial answer; UI treats as error; unclassified docs still ignored</td></tr>
+    <tr><td>B. Treat NULL product as union of all checklists</td><td>Always lists something</td><td>Invents requirements; wrong for both products</td></tr>
+    <tr><td><b>C. Tri-state verdict + reasons</b></td><td>Explicit, additive (keeps <code>missing</code>), testable as a pure function</td><td>Clients must read a new field</td></tr>
+  </table>
+
+  <h3>Recommended <span class="tag r">C</span></h3>
+<pre><code>  routes/loans.missing_documents ──(rows)──▶ services/checklist.evaluate(product, required, docs)   (pure, no DB)
+                                                     │
+              ┌──────────────────────────────────────┼─────────────────────────────┐
+              ▼                                      ▼                             ▼
+   status: "cannot_evaluate"               status: "incomplete"           status: "complete"
+   reasons: ["product_unknown",            missing: [...]                 missing: []
+             "unclassified_documents"]     unclassified: [...]            unclassified: []
+
+  Response (additive):
+  { loan_file_id, reference, product,
+    status: "complete" | "incomplete" | "cannot_evaluate",
+    missing: [...], unclassified_document_ids: [...], reasons: [...] }</code></pre>
+  <p>Product rule: unknown product ⇒ <code>cannot_evaluate</code>. Any unclassified document ⇒ never <code>complete</code> (it could be the missing item, or junk) — <code>incomplete</code> if something is missing, else <code>cannot_evaluate</code>. Tests: pure-function unit tests + one <code>TestClient</code> test with <code>db.query</code> monkeypatched to the LF-10027 rows.</p>
+</section>
+
+<!-- ============================================================ API-04 -->
+<section id="api-04">
+  <h2>API-04 — Classification fails when the model fences its JSON</h2>
+  <p class="meta"><span class="tag">api</span><span class="tag">small</span> <code>api/app/services/classifier.py:88-99</code>, <code>api/app/services/extractor.py:28-40</code></p>
+
+  <h3>Disconnect</h3>
+<pre><code>  model reply:  "Here is the classification:\n```json\n{\"doc_type\": \"w2\", \"confidence\": 0.9}\n```"
+                     │
+  classifier:   json.loads(text)  ✗ JSONDecodeError ─▶ None ─▶ doc left NULL ─▶ HTTP 502
+  extractor:    parse_model_json  ✗ → {}            ─▶ zero rows written ─▶ HTTP 200 "{}"   (silent!)</code></pre>
+  <div class="card gap">Two parsers for the same job, two failure semantics. The extractor's <code>{}</code> is indistinguishable from "the document genuinely has none of those fields" — that is <b>not</b> deliberate-looking; it's a silent data loss. Also, a parsed classifier result is never validated (<code>doc_type</code> outside <code>DOC_TYPES</code>, confidence &gt; 1 or a string are written as-is).</div>
+
+  <h3>Options</h3>
+  <table>
+    <tr><th>Option</th><th>Pros</th><th>Cons</th></tr>
+    <tr><td>A. Regex-strip <code>```</code> fences</td><td>Tiny</td><td>Misses preamble-without-fence, trailing prose</td></tr>
+    <tr><td><b>B. Shared tolerant parser</b>: try strict → fenced block → first balanced object via <code>json.JSONDecoder.raw_decode</code></td><td>Handles all realistic shapes, one owner, stdlib only</td><td>Slightly more code</td></tr>
+    <tr><td>C. Anthropic tool-use / structured output</td><td>Removes the problem at source</td><td>Needs live verification; SDK-version risk; out of "no key" scope</td></tr>
+  </table>
+
+  <h3>Recommended <span class="tag r">B</span> (+ note C as the long-term fix)</h3>
+<pre><code>  app/services/model_json.py   (single owner)
+     parse_json_object(raw) -&gt; dict          raises ModelResponseError on failure
+          1. json.loads(raw.strip())
+          2. ```json ... ``` / ``` ... ``` block
+          3. scan each '{' → raw_decode → first dict wins
+            ▲                              ▲
+   classifier._classify_with_model    extractor._extract_with_model
+   + validate doc_type ∈ DOC_TYPES    failure → raise → route returns 502
+   + clamp/coerce confidence           (no more silent {})
+   (parse_model_json kept as thin wrapper for back-compat)</code></pre>
+</section>
+
+<!-- ============================================================ DATA-02 -->
+<section id="data-02">
+  <h2>DATA-02 — The same bank statement is on file three times</h2>
+  <p class="meta"><span class="tag">data</span><span class="tag">api</span><span class="tag">medium</span></p>
+
+  <h3>Disconnect</h3>
+<pre><code>  LF-10031   upload.pdf ─┐
+             upload (1).pdf ├─ identical content  → 3 "bank statements", reviewer reads all three
+             upload (2).pdf ─┘
+  LF-10021   scan_0002.pdf ──────────┐ identical content, different names, 6 days apart
+             first_meridian_july.pdf ┘   (filename heuristics can't see it)
+  LF-10025   stub1.pdf  Pay date 08/07 ┐ same employer + amounts, DIFFERENT period
+             stub2.pdf  Pay date 07/24 ┘   → NOT a duplicate (two consecutive pay stubs)</code></pre>
+
+  <h3>What counts as a duplicate (the actual decision)</h3>
+  <table>
+    <tr><th>Tier</th><th>Rule</th><th>Action</th></tr>
+    <tr><td><b>Exact</b></td><td>Same loan file + identical <i>normalized</i> content (whitespace collapsed, case-folded) → SHA-256</td><td>Flag; keep earliest upload as canonical; others marked <code>duplicate_of</code></td></tr>
+    <tr><td>Not a duplicate</td><td>Same type, similar text, but a distinguishing field differs (period / pay date / account)</td><td>Never auto-collapsed</td></tr>
+    <tr><td>Out of scope</td><td>Across loan files (same doc on two borrowers)</td><td>Different risk (fraud signal), different owner — call out, don't merge</td></tr>
+  </table>
+  <p>Assumptions: content is the extracted text (no binaries), so content equality ≈ same artifact. Filename is ignored entirely. Nothing is deleted — compliance/audit wants the upload trail.</p>
+
+  <h3>Options</h3>
+  <table>
+    <tr><th>Option</th><th>Pros</th><th>Cons</th></tr>
+    <tr><td><b>A. Detect on read</b> (service + endpoint, no schema change)</td><td>Allowed under "no DB changes"; reversible; testable pure function</td><td>Recomputes per request (cheap at this size)</td></tr>
+    <tr><td>B. <code>content_hash</code> column + unique index</td><td>Refuse at upload; O(1) lookup</td><td>Schema migration (not permitted here); no upload endpoint exists yet</td></tr>
+    <tr><td>C. Fuzzy (shingles/Jaccard)</td><td>Catches rescans/OCR noise</td><td>Would flag LF-10025's legitimate pair; needs human review queue</td></tr>
+  </table>
+
+  <h3>Recommended <span class="tag r">A now, B later</span></h3>
+<pre><code>  services/duplicates.py  (pure)
+     fingerprint(content) → sha256(normalize(content))
+     find_duplicates(docs) → [{canonical_id, duplicate_ids, reason:"identical_content"}]
+            ▲
+  GET /loans/{id}/duplicates      ← new, read-only
+  GET /loans/{id}/missing         ← unchanged (dupes don't change presence)
+
+  Later (with a migration owner):  document.content_hash + UNIQUE(loan_file_id, content_hash)
+                                   → upload returns 409 + existing doc id</code></pre>
+</section>
+
+<!-- ============================================================ PERF-01 -->
+<section id="perf-01">
+  <h2>PERF-01 — Classifying 42 documents opens 85 connections</h2>
+  <p class="meta"><span class="tag">api</span><span class="tag">medium</span> <code>api/app/db.py:14-32</code>, <code>api/app/services/classifier.py:102-119</code></p>
+
+  <h3>The arithmetic</h3>
+<pre><code>  classify_pending
+    db.query(SELECT pending)                 1
+    for 42 docs:
+       classify_document
+         db.query(SELECT doc)               42
+         db.execute(UPDATE doc)             42
+                                           ───
+                                            85 connections, strictly sequential (peak concurrent = 1)
+  then the UI refetches: GET /loans (+1), GET /loans/{id} (+2)</code></pre>
+  <div class="card note"><b>Does it matter?</b> Not for connection <i>limits</i>: each connection is closed before the next opens, and FastAPI's 40-thread pool caps concurrency well under Postgres' default <code>max_connections=100</code>. It matters for <b>latency</b>: each connect = TCP + auth + backend fork (~1-3 ms on the docker bridge, 20-50 ms to a remote/TLS DB). 2 per doc ⇒ at a remote DB, ~1,000 docs ≈ 40-100 s of pure handshake. With the live model (~1 s/doc) it's noise. It also gives no atomicity — a crash mid-batch leaves the batch half-written.</div>
+
+  <h3>Options</h3>
+  <table>
+    <tr><th>Option</th><th>Pros</th><th>Cons</th></tr>
+    <tr><td>A. Leave it, document the break-even</td><td>Zero risk</td><td>Ticket asks for a decision with numbers — still need a measurement</td></tr>
+    <tr><td><b>B. Connection-scoped unit of work</b>: <code>db.session()</code> context manager; helpers accept an optional <code>conn</code>; <code>classify_pending</code> uses one connection</td><td>85 → 1, stdlib/psycopg only, no rebuild, backward compatible</td><td>Thread a <code>conn</code> param through two functions</td></tr>
+    <tr><td>C. <code>psycopg_pool.ConnectionPool</code></td><td>Fixes every route</td><td>New dependency → image rebuild (not allowed); pool sizing/ops to own</td></tr>
+  </table>
+
+  <h3>Recommended <span class="tag r">B</span>, measured</h3>
+<pre><code>  before:  classify_pending ─▶ [conn]×85
+  after:   classify_pending ─▶ with db.session() as conn ─▶ [conn]×1 ─▶ classify_document(id, conn=conn)
+
+  Measurement: pytest counts psycopg.connect calls (monkeypatched counter, fake connection)
+               + a scripted timing (scripts/bench_connections.py) run in the api container, read-only queries.
+  Recorded in notes/PERF-01.md as a before/after table + the "stops being fine" threshold.</code></pre>
+</section>
+
+<!-- ============================================================ UI-02 -->
+<section id="ui-02">
+  <h2>UI-02 — Half the app has no user interface</h2>
+  <p class="meta"><span class="tag">web</span><span class="tag">api</span><span class="tag">medium</span></p>
+
+  <h3>Disconnect</h3>
+<pre><code>  API has                          UI calls
+  GET  /documents/{id}      ───✗   nothing
+  POST /documents/{id}/extract ─✗  nothing
+  22 extraction rows               invisible</code></pre>
+  <div class="card gap"><b>API gaps found</b> (say so, don't work around):
+    <ul>
+      <li><code>POST /extract</code> appends rows every run → re-running duplicates fields; no "latest" notion.</li>
+      <li>Unclassified doc → <code>200 {}</code> instead of a 409 the UI can explain.</li>
+      <li>The UI can't know which fields <i>should</i> exist for a type (list lives inside <code>prompts.build_extraction_prompt</code>), so "not found" vs "not asked for" is invisible.</li>
+      <li><code>extracted_at</code> not returned; offline path extracts fewer fields than the model path.</li>
+    </ul></div>
+
+  <h3>Recommended design</h3>
+<pre><code>  ┌──────────── Loan files ───────┐ ┌──────── Documents ────────┐ ┌──────── Document detail ─────────────┐
+  │ LF-10021  Halloway   reverse  │ │ scan_0001.pdf  pay stub ▸ │ │ scan_0002.pdf · bank statement · 97% │
+  │ ...                           │ │ scan_0002.pdf  bank st. ▸ │ │ ┌ Source text ──┐ ┌ Extracted ──────┐ │
+  └───────────────────────────────┘ └───────────────────────────┘ │ │ FIRST MERIDIAN│ │ institution  ✓  │ │
+                                                                  │ │ Ending Bal... │ │ ending_bal 11203│ │
+                                                                  │ └───────────────┘ │ account_last4 — │ │
+                                                                  │  [Run extraction]  └─────────────────┘ │
+                                                                  └────────────────────────────────────────┘
+  API (minimal, owned by documents route):
+    GET  /documents/{id}         + expected_fields (from prompts.FIELDS_BY_TYPE), + extracted_at
+    POST /documents/{id}/extract  409 if unclassified; replaces prior rows in one transaction</code></pre>
+  <p>Reviewer question — "is this what it claims, and are the numbers right?" — answered by putting the source text beside the fields, with expected-but-missing fields shown explicitly.</p>
+</section>
+
+<!-- ============================================================ UI-03 -->
+<section id="ui-03">
+  <h2>UI-03 — The screen shows raw database values</h2>
+  <p class="meta"><span class="tag">web</span><span class="tag">small-medium</span> <code>web/src/components/LoanList.tsx:34-35</code>, <code>DocumentList.tsx:37-39</code>, <code>App.tsx:24-55</code></p>
+
+  <h3>Disconnect</h3>
+<pre><code>  DB value             rendered today         should read
+  in_review / In Review  as-is (2 spellings)  "In review"
+  PENDING / Pending      as-is                "Pending"
+  NULL status          red pill "null"        muted "—  Unknown"
+  NULL product         red pill "unset"       muted "Not set"
+  0.94 / 88% / 0.9     as-is                  "94%" / "88%" / "90%"
+  bank_statement       snake_case             "Bank statement"
+  errors               String(e) in a box     human message + retry
+  loading              nothing                skeleton / "Loading…"</code></pre>
+
+  <h3>Recommended</h3>
+<pre><code>  web/src/lib/format.ts   (pure, single owner of display rules)
+     formatStatus(raw)     → {label, tone}      canonical map, tolerant of case/_/space
+     formatProduct(raw)    → {label, tone}
+     formatConfidence(raw) → {label, value|null} parses "0.94" | "88%" | "" | null
+     formatDocType(raw)    → "Bank statement"
+  web/src/lib/api.ts      ApiError(status, message) instead of bare Error
+  components              loading / error / empty states per panel
+  .pill.none (red)  reserved for real problems; neutral .pill.muted for "unknown"</code></pre>
+  <div class="card note"><b>Can't fix from the front end</b> (needs API/data owner):
+    <ul>
+      <li>Sorting/filtering by status or confidence server-side — values aren't comparable in SQL.</li>
+      <li><code>confidence</code> is <code>TEXT</code>; <code>needs_review()</code> compares it to a string threshold (see Extra). Needs numeric column + backfill.</li>
+      <li>Canonical status vocabulary + <code>CHECK</code> constraint; meaning of <code>NULL</code> status (API-created) and <code>NULL</code> product.</li>
+      <li>Ask: API returns normalized <code>status</code>/<code>confidence</code> (or a migration), front-end map becomes a fallback.</li>
+    </ul></div>
+</section>
+
+<!-- ============================================================ EXTRA -->
+<section id="extra">
+  <h2>Untracked defects spotted during analysis</h2>
+  <p class="meta">Not in any ticket — reported, not fixed (no branch owns them).</p>
+  <table>
+    <tr><th>Where</th><th>Defect</th><th>Impact</th></tr>
+    <tr><td><code>api/app/services/classifier.py:128</code></td><td><code>confidence &lt;= CONFIDENCE_THRESHOLD</code> — threshold is a <code>str</code> (<code>config.py:28</code>); float vs str raises <code>TypeError</code>, str vs str compares lexically (<code>"88%" &lt;= "0.75"</code> is False)</td><td>Review gate is broken whenever it's called</td></tr>
+    <tr><td><code>api/app/utils/retry.py:44-45</code></td><td>Bare <code>raise</code> inside the loop after sleeping — never retries, just delays then fails</td><td>Retry helper is a no-op with a sleep</td></tr>
+    <tr><td><code>api/app/routes/admin.py:34-47</code></td><td>Destructive unauthenticated POSTs (reset classifications, purge extractions)</td><td>Anyone with network access can wipe data</td></tr>
+    <tr><td><code>api/app/main.py:20-25</code></td><td>CORS <code>*</code> on methods/origins</td><td>Fine for dev; must be scoped before prod</td></tr>
+    <tr><td><code>api/app/prompts.py:98-101</code></td><td>Document content interpolated raw into prompt</td><td>Prompt-injection surface from uploaded text</td></tr>
+  </table>
+</section>
+
+</main>
+<script>
+  const show = () => {
+    const id = (location.hash || "#overview").slice(1);
+    document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
+    document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + id));
+    window.scrollTo(0, 0);
+  };
+  addEventListener("hashchange", show); show();
+</script>
+</body>
+</html>
