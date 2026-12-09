@@ -30,17 +30,22 @@ logger = logging.getLogger(__name__)
 client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if USE_LIVE_MODEL else None
 
 
-def classify_document(doc_id: int) -> dict | None:
+def classify_document(doc_id: int, conn=None) -> dict | None:
     """Classify a single document and persist the result.
 
     Args:
         doc_id: the primary key of the document to classify.
+        conn: an optional connection from db.session(). When given, the caller
+            owns the transaction and must commit; when omitted, the write
+            commits on its own connection.
 
     Returns:
         A dict with doc_type and confidence, or None if classification failed.
     """
     rows = db.query(
-        "SELECT id, filename, content FROM document WHERE id = %s", (doc_id,)
+        "SELECT id, filename, content FROM document WHERE id = %s",
+        (doc_id,),
+        conn=conn,
     )
     if not rows:
         logger.warning("Document %s not found", doc_id)
@@ -62,6 +67,7 @@ def classify_document(doc_id: int) -> dict | None:
               SET doc_type = %s, confidence = %s, classified_at = now()
             WHERE id = %s""",
         (result["doc_type"], str(result["confidence"]), doc_id),
+        conn=conn,
     )
     return result
 
@@ -124,19 +130,23 @@ def _validate_classification(parsed: dict) -> dict | None:
 def classify_pending(limit: int = 50) -> list[dict]:
     """Classify every document that has not yet been classified.
 
-    Walks the unclassified documents one at a time and calls classify_document
-    on each. Returns a list of the results.
+    Walks the unclassified documents one at a time on a single connection and
+    calls classify_document on each. Each document is committed on its own, so a
+    failure partway through leaves the earlier documents saved and holds row locks
+    only for the duration of one document. Returns a list of the results.
     """
-    pending = db.query(
-        "SELECT id FROM document WHERE doc_type IS NULL ORDER BY id LIMIT %s",
-        (limit,),
-    )
-
     results = []
-    for row in pending:
-        result = classify_document(row["id"])
-        if result is not None:
-            results.append(result)
+    with db.session() as conn:
+        pending = db.query(
+            "SELECT id FROM document WHERE doc_type IS NULL ORDER BY id LIMIT %s",
+            (limit,),
+            conn=conn,
+        )
+        for row in pending:
+            result = classify_document(row["id"], conn=conn)
+            conn.commit()
+            if result is not None:
+                results.append(result)
 
     return results
 
