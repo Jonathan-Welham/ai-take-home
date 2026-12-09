@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app import db
+from app.services import duplicates
 
 router = APIRouter(prefix="/loans", tags=["loans"])
 
@@ -67,4 +68,28 @@ def missing_documents(loan_id: int):
         "reference": loan["reference"],
         "product": loan["product"],
         "missing": missing,
+    }
+
+
+@router.get("/{loan_id}/duplicates")
+def duplicate_documents(loan_id: int):
+    """Group documents on this loan file that have identical extracted text.
+
+    Read-only. Nothing is deleted or hidden; the caller decides what to do.
+    """
+    rows = db.query("SELECT * FROM loan_file WHERE id = %s", (loan_id,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="loan file not found")
+
+    loan = rows[0]
+    documents = db.query(
+        """SELECT id, filename, content, uploaded_at
+             FROM document WHERE loan_file_id = %s""",
+        (loan_id,),
+    )
+
+    return {
+        "loan_file_id": loan_id,
+        "reference": loan["reference"],
+        "duplicate_groups": duplicates.find_duplicates(documents),
     }
