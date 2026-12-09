@@ -30,6 +30,9 @@
   .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:2px; background:#e3edf3; color:var(--accent); margin-right:4px; text-transform:uppercase; letter-spacing:.04em; }
   .tag.r { background:#e3f1e6; color:var(--ok); }
   ul { padding-left:20px; } li { margin:3px 0; }
+  .outcome { margin-top:34px; padding-top:6px; border-top:2px solid var(--accent); }
+  .outcome h3 { color:var(--accent); }
+  .tag.m { background:#e4f1e8; color:var(--ok); } .tag.o { background:#f6e6dd; color:var(--warn); }
 </style>
 </head>
 <body>
@@ -48,6 +51,10 @@
   <a href="#ui-03">UI-03 Raw values on screen</a>
   <div class="grp">Extra</div>
   <a href="#extra">Untracked defects</a>
+  <div class="grp">Outcome</div>
+  <a href="#outcome">Delivery summary</a>
+  <a href="#conf-01">CONF-01 needs_review fix</a>
+  <a href="#followup">Follow-up extras</a>
 </nav>
 
 <main>
@@ -133,6 +140,17 @@
 
   Web branches: copy web/ into the web container and run tsc --noEmit against /srv/node_modules.</code></pre>
   <div class="card note">UI-02 and UI-03 both touch <code>web/src/lib/api.ts</code> and <code>DocumentList.tsx</code>; expect a small merge conflict if both land. API tests mock <code>app.db</code> so no test writes to the database.</div>
+
+  <div class="outcome">
+  <h3>As delivered — how delivery actually went</h3>
+  <ul>
+    <li>Six Claude Haiku 5.5 subagents, one per ticket worktree, ran in parallel. Each branch was re-tested by the coordinator before review.</li>
+    <li>The coordinator reworked PERF-01 and rebuilt UI-02 on <code>main</code> after review. A Haiku subagent did the UI-03 normalisation follow-up.</li>
+    <li>Ticket write-ups moved from <code>notes/&lt;ID&gt;.md</code> to <code>docs/&lt;ID&gt;.md</code>.</li>
+    <li>Testing stayed rebuild-free and touched no data: tests run from a copy in the containers, and every API test mocks <code>app.db</code>.</li>
+  </ul>
+  <p>See <a href="#outcome">Delivery summary</a> for branches, PRs and merge order.</p>
+  </div>
 </section>
 
 <!-- ============================================================ API-01 -->
@@ -182,6 +200,28 @@
     status: "complete" | "incomplete" | "cannot_evaluate",
     missing: [...], unclassified_document_ids: [...], reasons: [...] }</code></pre>
   <p>Product rule: unknown product ⇒ <code>cannot_evaluate</code>. Any unclassified document ⇒ never <code>complete</code> (it could be the missing item, or junk) — <code>incomplete</code> if something is missing, else <code>cannot_evaluate</code>. Tests: pure-function unit tests + one <code>TestClient</code> test with <code>db.query</code> monkeypatched to the LF-10027 rows.</p>
+
+  <div class="outcome">
+  <h3>As delivered — option <span class="tag r">C</span> tri-state verdict</h3>
+<pre><code>  GET /loans/{id}/missing  (route stays thin)
+     └─▶ services/checklist.evaluate(product, required_types, documents)   pure, no DB
+           { status: complete | incomplete | cannot_evaluate,
+             missing, reasons[], unclassified_document_ids[] }    existing keys kept
+
+  LF-10027 → status "cannot_evaluate", reasons ["product_unknown", "unclassified_documents"]</code></pre>
+  <div class="card rec"><b>Decisions</b><ul>
+    <li><code>reasons</code> lists <i>every</i> applicable reason, so the UI can explain all of them at once.</li>
+    <li>A product with no required checklist rows is treated like a NULL product (<code>product_unknown</code>): the route can't tell a misspelt product from one with no checklist.</li>
+    <li>When the product is NULL, the checklist query is skipped entirely.</li>
+  </ul></div>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>Root causes confirmed: <code>product = NULL</code> never matches in SQL, and the unclassified document went into the present set as <code>None</code>.</li>
+    <li>14 tests: pure verdict tests plus <code>TestClient</code> route tests with the LF-10027 shape.</li>
+    <li>After DATA-02 merged, the branch was rebased and its <code>routes/loans.py</code> conflict resolved by keeping both.</li>
+    <li><span class="tag o">open</span> The UI doesn't render <code>status</code>/<code>reasons</code> yet; <code>docs/API-01.md</code> describes what each status should show.</li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #3 · <code>docs/API-01.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ API-04 -->
@@ -215,6 +255,22 @@
    + validate doc_type ∈ DOC_TYPES    failure → raise → route returns 502
    + clamp/coerce confidence           (no more silent {})
    (parse_model_json kept as thin wrapper for back-compat)</code></pre>
+
+  <div class="outcome">
+  <h3>As delivered — option <span class="tag r">B</span> shared tolerant parser</h3>
+<pre><code>  services/model_json.parse_json_object(raw)        single owner; error messages never echo the reply
+     strict JSON → fenced block → first {…} via raw_decode → else ModelResponseError
+        ├─ classifier: _validate_classification   doc_type ∈ DOC_TYPES, 0 ≤ confidence ≤ 1, no booleans
+        │              failure → None → 502 (unchanged)
+        └─ extractor:  error raised → route 502 "extraction failed"   (was a silent 200 {})</code></pre>
+  <div class="card rec"><b>Decision on the two failure styles:</b> the extractor's <code>{}</code> was <b>not</b> deliberate. It was silent data loss, indistinguishable from "no fields found". It now fails loudly, and because parsing happens before any write, a failed run leaves nothing behind. <code>parse_model_json</code> remains only as a legacy wrapper; nothing in the extraction path uses it.</div>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>Classifier output was never validated before. An invented <code>doc_type</code> or a confidence of <code>1.5</code> would have been written as-is.</li>
+    <li>Tests use realistic replies: fences, preamble, trailing prose, nested braces, arrays, two objects, garbage. No API key is needed.</li>
+    <li><span class="tag o">open</span> Model transport/SDK exceptions still surface as 500s. The long-term fix is tool-use or structured output.</li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #4 · <code>docs/API-04.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ DATA-02 -->
@@ -258,6 +314,27 @@
 
   Later (with a migration owner):  document.content_hash + UNIQUE(loan_file_id, content_hash)
                                    → upload returns 409 + existing doc id</code></pre>
+
+  <div class="outcome">
+  <h3>As delivered — option <span class="tag r">A</span> detect on read, flag only</h3>
+<pre><code>  services/duplicates   (pure)
+     normalize(content)    case-fold + collapse whitespace
+     fingerprint(content)  sha256(normalized)
+     find_duplicates(docs) group by fingerprint within ONE loan file
+                           canonical = earliest uploaded_at, tie → lowest id
+  GET /loans/{id}/duplicates  read-only → [{canonical_id, duplicate_ids, filenames, reason:"identical_content"}]
+
+  LF-10031 → 1 group (upload.pdf canonical, 2 duplicates)
+  LF-10021 → 1 group (scan_0002.pdf canonical)        filenames ignored
+  LF-10025 → no group (different pay dates = two real pay stubs)</code></pre>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>Nothing is deleted or hidden: the upload trail is kept for audit.</li>
+    <li>No fuzzy matching, because it would flag LF-10025's legitimate pair. Cross-file matches are out of scope (a fraud or mis-filing signal with a different owner).</li>
+    <li><span class="tag o">later</span> A <code>content_hash</code> column with <code>UNIQUE(loan_file_id, content_hash)</code> to refuse at upload. That needs a schema owner and an upload endpoint.</li>
+    <li><span class="tag o">open</span> The UI doesn't show duplicates yet (suggested: a "Duplicate of X" label and collapsed rows).</li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #1 · <code>docs/DATA-02.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ PERF-01 -->
@@ -292,6 +369,36 @@
   Measurement: pytest counts psycopg.connect calls (monkeypatched counter, fake connection)
                + a scripted timing (scripts/bench_connections.py) run in the api container, read-only queries.
   Recorded in docs/PERF-01.md as a before/after table + the "stops being fine" threshold.</code></pre>
+
+  <div class="outcome">
+  <h3>As delivered — option <span class="tag r">B</span> connection-scoped unit of work</h3>
+<pre><code>  classify_pending ─▶ with db.session() as conn          one AUTOCOMMIT connection
+                        └─ per document (_classify_isolated):
+                             read → classify → UPDATE     no transaction open during a model call
+                             db.DatabaseError → log, skip, continue
+                             conn.closed      → stop the batch
+  multi-statement atomicity, when needed:  with db.session() as conn, conn.transaction(): …</code></pre>
+  <table>
+    <tr><th>Measured (bench, SELECT 1 only)</th><th>Result</th></tr>
+    <tr><td>85 × connect + SELECT + close</td><td>319.3 ms</td></tr>
+    <tr><td>85 × SELECT on one connection</td><td>8.5 ms</td></tr>
+    <tr><td>Cost per connect</td><td>≈ 3.66 ms</td></tr>
+  </table>
+  <table>
+    <tr><th></th><th>Before</th><th>After</th></tr>
+    <tr><td>Connections per click (42 docs)</td><td>85</td><td>1</td></tr>
+    <tr><td>Connect overhead, local</td><td>≈ 311 ms</td><td>≈ 4 ms</td></tr>
+    <tr><td>Connect overhead, remote 20–50 ms (assumed)</td><td>1.7–4.25 s</td><td>20–50 ms</td></tr>
+    <tr><td>One document fails</td><td>batch stops</td><td>logged, batch continues</td></tr>
+  </table>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>Verdict: the connection <i>limit</i> was never at risk (peak 1). Latency was the problem: past 1 s per click at ~137 documents locally, or ~10–25 against a remote database.</li>
+    <li>Coordinator review of the first version found two flaws: an idle transaction held across each model call, and one failure aborting the batch. Both were fixed by switching to autocommit plus per-document isolation.</li>
+    <li><code>db.DatabaseError</code> re-exports <code>psycopg.Error</code>, so services stay driver-agnostic.</li>
+    <li><code>psycopg_pool</code> was rejected: it's a new dependency needing a rebuild, plus sizing to own. Revisit for concurrent load or a remote database.</li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #5 · <code>docs/PERF-01.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ UI-02 -->
@@ -325,6 +432,30 @@
     GET  /documents/{id}         + expected_fields (from prompts.FIELDS_BY_TYPE), + extracted_at
     POST /documents/{id}/extract  409 if unclassified; replaces prior rows in one transaction</code></pre>
   <p>Reviewer question — "is this what it claims, and are the numbers right?" — answered by putting the source text beside the fields, with expected-but-missing fields shown explicitly.</p>
+
+  <div class="outcome">
+  <h3>As delivered — review panel + minimal API fixes</h3>
+<pre><code>  App ── selectedDocId ──▶ DocumentList (selectable, Enter/Space, aria-current)
+    └──▶ DocumentDetail key={docId-reloads}     owns fetch, loading/error/retry, extract
+           source text  │  expected fields: value | "Not found" · extras: "Not requested"
+           Type / Confidence: stored-value tooltip + "Needs review" flag
+  API: GET /documents/{id}   + expected_fields (prompts.FIELDS_BY_TYPE) + extracted_at + needs_review
+       POST /extract         replace prior rows atomically (db.session + conn.transaction)
+                             409 unclassified · 404 missing · 502 unparseable reply</code></pre>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>After review, the branch was rebuilt on <code>main</code>'s UI-03 primitives (<code>ApiError</code>, <code>Pill</code>, <code>StatusMessage</code>, <code>format.ts</code>) and stacked on PERF-01. One DB helper instead of two.</li>
+    <li>The panel now refreshes after classification; stored-value tooltips were added in Follow-up extras.</li>
+    <li><span class="tag o">open</span> API gaps remaining:
+      <ul>
+        <li>The offline extractor finds only 7 of 20 expected fields.</li>
+        <li>No "ran but found nothing" signal.</li>
+        <li>No field provenance.</li>
+        <li>No confirm/correct endpoint.</li>
+        <li>Concurrent extraction runs can race.</li>
+      </ul></li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #2 · <code>docs/UI-02.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ UI-03 -->
@@ -359,6 +490,22 @@
       <li>Canonical status vocabulary + <code>CHECK</code> constraint; meaning of <code>NULL</code> status (API-created) and <code>NULL</code> product.</li>
       <li>Ask: API returns normalized <code>status</code>/<code>confidence</code> (or a migration), front-end map becomes a fallback.</li>
     </ul></div>
+
+  <div class="outcome">
+  <h3>As delivered — display rules + normalisation utilities</h3>
+<pre><code>  raw value ─▶ utils/normalize.ts ─▶ canonical ─▶ lib/format.ts ─▶ {label, tone, raw}
+               (data rules)                       (presentation only)
+               tooltip "Stored as: In Review" · "Unreadable value: 'abc'"
+  lib/api.ts   ApiError + describeError  →  StatusMessage (loading / empty / error + Retry)
+  App          loading states, no swallowed errors, stale-response guard</code></pre>
+  <div class="card note"><b>Findings and extras</b><ul>
+    <li>Red pills are now reserved for real problems; NULL status or product shows muted "Unknown" or "Not set".</li>
+    <li>25 dependency-free unit tests (<code>npm run test:unit</code>: tsc + <code>node:assert</code>) cover every seed value.</li>
+    <li>The UI's own low-confidence threshold was removed in CONF-01; the API's <code>needs_review</code> now drives the flag.</li>
+    <li><span class="tag o">open</span> Loan rows aren't keyboard-selectable, and <code>lib/format.ts</code> has no tests (its import style doesn't work with the test build).</li>
+  </ul></div>
+  <p><span class="tag m">merged</span> PR #6 (UI-03) · PR #7 (UI-03-normalize) · <code>docs/UI-03.md</code></p>
+  </div>
 </section>
 
 <!-- ============================================================ EXTRA -->
@@ -373,6 +520,92 @@
     <tr><td><code>api/app/main.py:20-25</code></td><td>CORS <code>*</code> on methods/origins</td><td>Fine for dev; must be scoped before prod</td></tr>
     <tr><td><code>api/app/prompts.py:98-101</code></td><td>Document content interpolated raw into prompt</td><td>Prompt-injection surface from uploaded text</td></tr>
   </table>
+
+  <h3>Resolution</h3>
+  <table>
+    <tr><th>Defect</th><th>Status</th></tr>
+    <tr><td><code>needs_review()</code> number vs string</td><td><span class="tag m">fixed</span> CONF-01 (PR #8). See <a href="#conf-01">CONF-01</a>.</td></tr>
+    <tr><td><code>retry.py</code> never retries</td><td><span class="tag o">open</span> Unused today. Fix: move <code>raise</code> after the loop and skip the sleep on the last attempt.</td></tr>
+    <tr><td>Unauthenticated admin endpoints</td><td><span class="tag o">open</span> Needs an auth decision (owner: platform).</td></tr>
+    <tr><td>CORS <code>*</code></td><td><span class="tag o">open</span> Scope to the web origin before production.</td></tr>
+    <tr><td>Prompt-injection surface</td><td><span class="tag o">open</span> Delimit document content; validation in API-04 limits the blast radius.</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ OUTCOME -->
+<section id="outcome">
+  <h2>Delivery summary</h2>
+  <p class="meta">Every ticket was delivered on its own branch and merged by PR after review. The follow-ups sit on one final branch.</p>
+<pre><code>  main
+   ├─ #1 DATA-02            duplicates detected on read
+   ├─ #4 API-04             tolerant model JSON + validation
+   ├─ #6 UI-03              readable values, loading/error states
+   ├─ #3 API-01             tri-state missing-docs verdict      (rebased after DATA-02)
+   ├─ #5 PERF-01            85 → 1 connection, autocommit + isolation
+   ├─ #7 UI-03-normalize    utils/normalize.ts, tooltips, unit tests
+   ├─ #2 UI-02              review panel                        (rebuilt, stacked on PERF-01)
+   ├─ #8 CONF-01            needs_review fix
+   └─    FOLLOWUP-extras    notes → docs/, panel tooltips, this page   ← open</code></pre>
+  <table>
+    <tr><th>Branch</th><th>PR</th><th>Status</th><th>Write-up</th></tr>
+    <tr><td>DATA-02</td><td>#1</td><td><span class="tag m">merged</span></td><td><code>docs/DATA-02.md</code></td></tr>
+    <tr><td>UI-02</td><td>#2</td><td><span class="tag m">merged</span></td><td><code>docs/UI-02.md</code></td></tr>
+    <tr><td>API-01</td><td>#3</td><td><span class="tag m">merged</span></td><td><code>docs/API-01.md</code></td></tr>
+    <tr><td>API-04</td><td>#4</td><td><span class="tag m">merged</span></td><td><code>docs/API-04.md</code></td></tr>
+    <tr><td>PERF-01</td><td>#5</td><td><span class="tag m">merged</span></td><td><code>docs/PERF-01.md</code></td></tr>
+    <tr><td>UI-03</td><td>#6</td><td><span class="tag m">merged</span></td><td><code>docs/UI-03.md</code></td></tr>
+    <tr><td>UI-03-normalize</td><td>#7</td><td><span class="tag m">merged</span></td><td><code>docs/UI-03.md</code></td></tr>
+    <tr><td>CONF-01</td><td>#8</td><td><span class="tag m">merged</span></td><td><code>docs/CONF-01.md</code></td></tr>
+    <tr><td>FOLLOWUP-extras</td><td>—</td><td><span class="tag o">open</span></td><td>this page, <code>docs/UI-02.md</code></td></tr>
+  </table>
+  <h3>Still open</h3>
+  <ul>
+    <li>No branch has been checked in a browser.</li>
+    <li>The UI doesn't yet render API-01's <code>status</code>/<code>reasons</code> or DATA-02's duplicate groups.</li>
+    <li>UI-02 API gaps: offline extractor coverage, an "ran but empty" signal, provenance, a reviewer confirm/correct endpoint, and the extraction race.</li>
+    <li>Loan rows aren't keyboard-selectable.</li>
+    <li>Defects not covered by any ticket: <code>retry.py</code>, admin auth, CORS, prompt delimiting.</li>
+    <li>Long term: a numeric <code>document.confidence</code> column with a backfill, and <code>content_hash</code> for duplicates. Both need a DB owner.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ CONF-01 -->
+<section id="conf-01">
+  <h2>CONF-01 — <code>needs_review()</code> compared a number to a string</h2>
+  <p class="meta"><span class="tag">api</span><span class="tag">web</span> Raised from the analysis "Extra" page · <span class="tag m">merged</span> PR #8 · <code>docs/CONF-01.md</code></p>
+  <h3>Disconnect</h3>
+<pre><code>  config.py      CONFIDENCE_THRESHOLD = os.environ.get(..., "0.75")   ← str
+  classifier.py  return confidence &lt;= CONFIDENCE_THRESHOLD
+     0.94   &lt;= "0.75"  → TypeError
+     "88%"  &lt;= "0.75"  → False (compared as text)
+  UI: "Low" below 0.75 · API: review at or below 0.75  → disagree at exactly 0.75</code></pre>
+  <h3>Direction chosen</h3>
+<pre><code>  config.py ──────────▶ float threshold; invalid → logger.exception + default 0.75 (app keeps running)
+  utils/confidence.py ─▶ parse_confidence: "0.94" | ".9" | "88%" | 0.94 → fraction; NULL | "abc" | "94" → None
+  needs_review(raw) ───▶ unreadable → True (fail safe); else value &lt;= threshold
+  with_review_flag ────▶ needs_review on GET /loans/{id}, /documents, /documents/{id}
+  web ─────────────────▶ &lt;ReviewFlag/&gt; "Needs review" from the API; the UI's own threshold is removed</code></pre>
+  <div class="card rec"><b>Decisions</b><ul>
+    <li>A bad threshold is logged and the default is used, so it never stops the app.</li>
+    <li>The API is the single source of truth for the threshold and the boundary.</li>
+    <li>Unclassified documents get <code>needs_review: false</code>: they need classifying, not reviewing.</li>
+    <li>A bare <code>"94"</code> is treated as unreadable and goes to review instead of being guessed.</li>
+  </ul></div>
+  <div class="card note"><b>Not done, by request:</b> a numeric <code>confidence</code> column, backfill and check constraint.<br>
+  Delivered as five step commits squashed into one. Full suite: 141 passed.</div>
+</section>
+
+<!-- ============================================================ FOLLOWUP -->
+<section id="followup">
+  <h2>Follow-up extras</h2>
+  <p class="meta">Branch <code>FOLLOWUP-extras</code> · <span class="tag o">open</span> for review</p>
+  <table>
+    <tr><th>Change</th><th>Why</th></tr>
+    <tr><td><code>notes/API-01|API-04|DATA-02.md</code> → <code>docs/</code>; references updated</td><td>All ticket write-ups in one place: <code>docs/&lt;ID&gt;.md</code></td></tr>
+    <tr><td><code>DocumentDetail</code> Type/Confidence get stored-value tooltips</td><td>The panel matches the list; reviewers see exactly what is stored</td></tr>
+    <tr><td>This page: "As delivered" on every ticket, plus summary, CONF-01 and follow-up pages</td><td>Records the direction chosen, the findings and what is still open</td></tr>
+  </table>
+  <p>Verified: the API suite and web typecheck/unit tests pass on the branch after rebasing onto <code>main</code> (with CONF-01).</p>
 </section>
 
 </main>
