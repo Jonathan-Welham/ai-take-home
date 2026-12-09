@@ -9,7 +9,6 @@ and needs no credentials. When ANTHROPIC_API_KEY is set, the live path sends
 the document text to the model instead.
 """
 
-import json
 import logging
 
 import anthropic
@@ -20,8 +19,9 @@ from app.config import (
     CONFIDENCE_THRESHOLD,
     USE_LIVE_MODEL,
 )
-from app.prompts import build_classification_prompt
+from app.prompts import DOC_TYPES, build_classification_prompt
 from app.services import offline
+from app.services.model_json import ModelResponseError, parse_json_object
 from app import db
 
 logger = logging.getLogger(__name__)
@@ -69,8 +69,8 @@ def classify_document(doc_id: int) -> dict | None:
 def _classify_with_model(doc: dict) -> dict | None:
     """Ask the model to classify one document.
 
-    Returns None when the call or the parse fails, in which case the document
-    is left unclassified and can be retried later.
+    Returns None when the call, the parse or the validation fails, in which case
+    the document is left unclassified and can be retried later.
     """
     prompt = build_classification_prompt(doc["filename"], doc["content"])
 
@@ -86,17 +86,39 @@ def _classify_with_model(doc: dict) -> dict | None:
         return None
 
     try:
-        parsed = json.loads(text)
-    except Exception as e:
+        parsed = parse_json_object(text)
+    except ModelResponseError as e:
         logger.error(
             "Could not parse model response for document %s: %s", doc["id"], e
         )
         return None
 
-    return {
-        "doc_type": parsed.get("doc_type"),
-        "confidence": parsed.get("confidence"),
-    }
+    result = _validate_classification(parsed)
+    if result is None:
+        logger.error("Model returned an invalid classification for document %s", doc["id"])
+    return result
+
+
+def _validate_classification(parsed: dict) -> dict | None:
+    """Return a checked doc_type and confidence, or None if either is unusable.
+
+    Confidence may arrive as a numeric string, so it is coerced to a float first.
+    """
+    doc_type = parsed.get("doc_type")
+    if doc_type not in DOC_TYPES:
+        return None
+
+    raw_confidence = parsed.get("confidence")
+    if isinstance(raw_confidence, bool):
+        return None
+    try:
+        confidence = float(raw_confidence)
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= confidence <= 1.0:
+        return None
+
+    return {"doc_type": doc_type, "confidence": confidence}
 
 
 def classify_pending(limit: int = 50) -> list[dict]:

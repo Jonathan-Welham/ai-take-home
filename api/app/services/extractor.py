@@ -10,7 +10,6 @@ system. It now runs on demand, one document at a time, triggered from the
 document detail route.
 """
 
-import json
 import logging
 
 import anthropic
@@ -18,6 +17,7 @@ import anthropic
 from app.config import ANTHROPIC_API_KEY, CLASSIFIER_MODEL, USE_LIVE_MODEL
 from app.prompts import build_extraction_prompt
 from app.services import offline
+from app.services.model_json import ModelResponseError, parse_json_object
 from app import db
 
 logger = logging.getLogger(__name__)
@@ -26,17 +26,14 @@ _client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if USE_LIVE_MODEL else 
 
 
 def parse_model_json(raw: str) -> dict:
-    """Parse a JSON object out of a model response.
+    """Legacy wrapper: return the JSON object in a model reply, or {} if none.
 
-    Args:
-        raw: the raw text of the model's reply.
-
-    Returns:
-        The parsed dictionary, or an empty dictionary if parsing failed.
+    This cannot tell "no fields" from "unparseable reply", so it is not used by
+    the extraction path. New code should call parse_json_object, which raises.
     """
     try:
-        return json.loads(raw)
-    except Exception:
+        return parse_json_object(raw)
+    except ModelResponseError:
         return {}
 
 
@@ -73,7 +70,11 @@ def extract_fields(doc_id: int) -> dict:
 
 
 def _extract_with_model(doc: dict) -> dict:
-    """Ask the model for the fields configured for this document type."""
+    """Ask the model for the fields configured for this document type.
+
+    Raises ModelResponseError if the reply holds no JSON object, so that a
+    failed extraction is never mistaken for an empty one.
+    """
     prompt = build_extraction_prompt(doc["doc_type"], doc["content"])
 
     response = _client.messages.create(
@@ -82,4 +83,4 @@ def _extract_with_model(doc: dict) -> dict:
         messages=[{"role": "user", "content": prompt}],
     )
 
-    return parse_model_json(response.content[0].text)
+    return parse_json_object(response.content[0].text)
