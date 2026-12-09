@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from app import db
 from app.services import classifier, extractor
+from app.services.model_json import ModelResponseError
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -52,7 +53,10 @@ def classify(doc_id: int):
 @router.post("/{doc_id}/extract")
 def extract(doc_id: int):
     """Extract fields from one already-classified document."""
-    return extractor.extract_fields(doc_id)
+    try:
+        return extractor.extract_fields(doc_id)
+    except ModelResponseError:
+        raise HTTPException(status_code=502, detail="extraction failed")
 
 
 @router.post("/classify-pending")
