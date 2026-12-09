@@ -355,7 +355,7 @@
   <div class="card note"><b>Can't fix from the front end</b> (needs API/data owner):
     <ul>
       <li>Sorting/filtering by status or confidence server-side — values aren't comparable in SQL.</li>
-      <li><code>confidence</code> is <code>TEXT</code>; <code>needs_review()</code> compares it to a string threshold (see Extra). Needs numeric column + backfill.</li>
+      <li><code>confidence</code> is <code>TEXT</code>; <code>needs_review()</code> compared it to a string threshold — fixed in CONF-01 by parsing on read (see <code>docs/CONF-01.md</code>). A numeric column + backfill is still the long-term fix.</li>
       <li>Canonical status vocabulary + <code>CHECK</code> constraint; meaning of <code>NULL</code> status (API-created) and <code>NULL</code> product.</li>
       <li>Ask: API returns normalized <code>status</code>/<code>confidence</code> (or a migration), front-end map becomes a fallback.</li>
     </ul></div>
@@ -367,7 +367,7 @@
   <p class="meta">Not in any ticket — reported, not fixed (no branch owns them).</p>
   <table>
     <tr><th>Where</th><th>Defect</th><th>Impact</th></tr>
-    <tr><td><code>api/app/services/classifier.py:128</code></td><td><code>confidence &lt;= CONFIDENCE_THRESHOLD</code> — threshold is a <code>str</code> (<code>config.py:28</code>); float vs str raises <code>TypeError</code>, str vs str compares lexically (<code>"88%" &lt;= "0.75"</code> is False)</td><td>Review gate is broken whenever it's called</td></tr>
+    <tr><td><code>api/app/services/classifier.py:128</code></td><td><code>confidence &lt;= CONFIDENCE_THRESHOLD</code> — threshold is a <code>str</code> (<code>config.py:28</code>); float vs str raises <code>TypeError</code>, str vs str compares lexically (<code>"88%" &lt;= "0.75"</code> is False)</td><td>Fixed in CONF-01 (<code>docs/CONF-01.md</code>)</td></tr>
     <tr><td><code>api/app/utils/retry.py:44-45</code></td><td>Bare <code>raise</code> inside the loop after sleeping — never retries, just delays then fails</td><td>Retry helper is a no-op with a sleep</td></tr>
     <tr><td><code>api/app/routes/admin.py:34-47</code></td><td>Destructive unauthenticated POSTs (reset classifications, purge extractions)</td><td>Anyone with network access can wipe data</td></tr>
     <tr><td><code>api/app/main.py:20-25</code></td><td>CORS <code>*</code> on methods/origins</td><td>Fine for dev; must be scoped before prod</td></tr>

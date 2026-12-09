@@ -13,9 +13,7 @@ export type Tone = "neutral" | "muted" | "warn" | "danger" | "ok";
 
 export type Labeled = { label: string; tone: Tone; raw: string | null };
 
-export type Confidence = { label: string; value: number | null; isLow: boolean; raw: string | null };
-
-export const LOW_CONFIDENCE_THRESHOLD = 0.75;
+export type Confidence = { label: string; value: number | null; raw: string | null };
 
 const UNKNOWN_LABEL = "Unknown";
 const NOT_SET_LABEL = "Not set";
@@ -60,13 +58,8 @@ export function formatDocType(raw: string | null): string {
 
 export function formatConfidence(raw: string | null): Confidence {
   const value = parseConfidence(raw);
-  if (value === null) return { label: NO_VALUE_LABEL, value: null, isLow: false, raw };
-  return {
-    label: formatPercent(value),
-    value,
-    isLow: value < LOW_CONFIDENCE_THRESHOLD,
-    raw,
-  };
+  if (value === null) return { label: NO_VALUE_LABEL, value: null, raw };
+  return { label: formatPercent(value), value, raw };
 }
 
 export function storedTitle(raw: string | null, label: string): string | undefined {
