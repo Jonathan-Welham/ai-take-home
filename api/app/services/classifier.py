@@ -21,6 +21,7 @@ from app.config import (
 )
 from app.prompts import DOC_TYPES, build_classification_prompt
 from app.services import offline
+from app.utils.confidence import parse_confidence
 from app.services.model_json import ModelResponseError, parse_json_object
 from app import db
 
@@ -164,7 +165,21 @@ def _classify_isolated(doc_id: int, conn) -> dict | None:
 def needs_review(confidence) -> bool:
     """Return True if a classification should be queued for human review.
 
-    A classification is accepted automatically when the model's confidence is
-    above the configured threshold. Anything at or below it gets reviewed.
+    Accepts a stored value ("0.94", "88%", None) or a number. A classification
+    is accepted automatically only when its confidence can be read and is above
+    the configured threshold. At or below it, or unreadable, a human reviews it.
     """
-    return confidence <= CONFIDENCE_THRESHOLD
+    value = parse_confidence(confidence)
+    if value is None:
+        return True
+    return value <= CONFIDENCE_THRESHOLD
+
+
+def with_review_flag(doc: dict) -> dict:
+    """Add needs_review to a document row, in place, and return it.
+
+    Only classified documents can need review; an unclassified document needs
+    classifying first, which the UI already shows separately.
+    """
+    doc["needs_review"] = doc.get("doc_type") is not None and needs_review(doc.get("confidence"))
+    return doc

@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from app.services import classifier, offline
 from app.prompts import build_classification_prompt, DOC_TYPES
 
@@ -43,9 +45,26 @@ def test_all_doc_types_appear_in_the_prompt():
         assert doc_type in prompt
 
 
-def test_needs_review_is_available():
-    """The review gate should be importable from the classifier module."""
-    assert callable(classifier.needs_review)
+@pytest.mark.parametrize("confidence", ["0.94", "88%", 0.9, 0.76])
+def test_needs_review_accepts_confidence_above_the_threshold(confidence, monkeypatch):
+    monkeypatch.setattr(classifier, "CONFIDENCE_THRESHOLD", 0.75)
+    assert classifier.needs_review(confidence) is False
+
+
+@pytest.mark.parametrize("confidence", ["0.75", 0.75, "75%", "0.71", 0.3])
+def test_needs_review_flags_confidence_at_or_below_the_threshold(confidence, monkeypatch):
+    monkeypatch.setattr(classifier, "CONFIDENCE_THRESHOLD", 0.75)
+    assert classifier.needs_review(confidence) is True
+
+
+@pytest.mark.parametrize("confidence", [None, "", "abc", "94", "1.5"])
+def test_needs_review_flags_unreadable_confidence(confidence):
+    assert classifier.needs_review(confidence) is True
+
+
+def test_needs_review_handles_a_float_straight_from_the_classifier():
+    """Regression: this used to raise TypeError (float <= str)."""
+    assert classifier.needs_review(0.99) is False
 
 
 def test_validate_accepts_a_good_classification():

@@ -14,17 +14,19 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 def list_documents(loan_file_id: int | None = None):
     """List documents, optionally filtered to one loan file."""
     if loan_file_id is not None:
-        return db.query(
+        rows = db.query(
             """SELECT id, loan_file_id, filename, doc_type, confidence,
                       uploaded_at, classified_at
                  FROM document WHERE loan_file_id = %s ORDER BY uploaded_at""",
             (loan_file_id,),
         )
-    return db.query(
-        """SELECT id, loan_file_id, filename, doc_type, confidence,
-                  uploaded_at, classified_at
-             FROM document ORDER BY uploaded_at DESC LIMIT 200"""
-    )
+    else:
+        rows = db.query(
+            """SELECT id, loan_file_id, filename, doc_type, confidence,
+                      uploaded_at, classified_at
+                 FROM document ORDER BY uploaded_at DESC LIMIT 200"""
+        )
+    return [classifier.with_review_flag(row) for row in rows]
 
 
 @router.get("/{doc_id}")
@@ -34,7 +36,7 @@ def get_document(doc_id: int):
     if not rows:
         raise HTTPException(status_code=404, detail="document not found")
 
-    doc = rows[0]
+    doc = classifier.with_review_flag(rows[0])
     doc["expected_fields"] = FIELDS_BY_TYPE.get(doc["doc_type"], [])
     doc["extractions"] = db.query(
         """SELECT field_name, field_value, extracted_at

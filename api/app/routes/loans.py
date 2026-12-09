@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app import db
-from app.services import checklist, duplicates
+from app.services import checklist, classifier, duplicates
 
 router = APIRouter(prefix="/loans", tags=["loans"])
 
@@ -30,11 +30,12 @@ def get_loan(loan_id: int):
         raise HTTPException(status_code=404, detail="loan file not found")
 
     loan = rows[0]
-    loan["documents"] = db.query(
+    documents = db.query(
         """SELECT id, filename, doc_type, confidence, uploaded_at
              FROM document WHERE loan_file_id = %s ORDER BY uploaded_at""",
         (loan_id,),
     )
+    loan["documents"] = [classifier.with_review_flag(d) for d in documents]
     return loan
 
 

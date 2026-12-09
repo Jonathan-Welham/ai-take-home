@@ -18,6 +18,8 @@ export type Doc = {
   confidence: string | null;
   uploaded_at: string;
   classified_at: string | null;
+  /** Decided by the API: classified and confidence at/below the threshold or unreadable. */
+  needs_review: boolean;
 };
 
 export type Extraction = {

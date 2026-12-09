@@ -2,6 +2,7 @@ import type { KeyboardEvent } from "react";
 import type { Doc, Missing } from "../lib/api";
 import { confidenceTitle, formatConfidence, formatDocType, storedTitle } from "../lib/format";
 import Pill from "./Pill";
+import ReviewFlag from "./ReviewFlag";
 import StatusMessage from "./StatusMessage";
 
 export type Detail =
@@ -105,7 +106,7 @@ function DocumentsReady({
                     title={confidenceTitle(confidence)}
                   >
                     {confidence.label}
-                    {confidence.isLow && <Pill tone="warn">Low</Pill>}
+                    <ReviewFlag needsReview={d.needs_review} />
                   </td>
                 </tr>
               );

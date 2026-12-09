@@ -8,6 +8,7 @@ import {
 } from "../lib/api";
 import { formatConfidence, formatDocType } from "../lib/format";
 import Pill from "./Pill";
+import ReviewFlag from "./ReviewFlag";
 import StatusMessage from "./StatusMessage";
 
 type FieldRow = { name: string; value: string | null };
@@ -146,7 +147,7 @@ export default function DocumentDetail({ docId }: { docId: number }) {
         <span>Type: {formatDocType(doc.doc_type)}</span>
         <span>
           Confidence: {confidence.label}
-          {confidence.isLow && <Pill tone="warn">Low</Pill>}
+          <ReviewFlag needsReview={doc.needs_review} />
         </span>
         <span>Uploaded {formatTimestamp(doc.uploaded_at)}</span>
         {lastRun && <span>Extracted {formatTimestamp(lastRun.extracted_at)}</span>}
