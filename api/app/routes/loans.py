@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app import db
-from app.services import duplicates
+from app.services import checklist, duplicates
 
 router = APIRouter(prefix="/loans", tags=["loans"])
 
@@ -40,35 +40,38 @@ def get_loan(loan_id: int):
 
 @router.get("/{loan_id}/missing")
 def missing_documents(loan_id: int):
-    """Report which required documents this loan file is still missing.
+    """Report whether this loan file is complete against its product's checklist.
 
-    Compares the document types present on the file against the checklist for
-    the file's product.
+    `status` is complete, incomplete, or cannot_evaluate. See
+    app/services/checklist.py for the rules.
     """
     rows = db.query("SELECT * FROM loan_file WHERE id = %s", (loan_id,))
     if not rows:
         raise HTTPException(status_code=404, detail="loan file not found")
 
     loan = rows[0]
-
-    required = db.query(
-        "SELECT doc_type FROM checklist_item WHERE product = %s AND required = true",
-        (loan["product"],),
-    )
-    present = db.query(
-        "SELECT DISTINCT doc_type FROM document WHERE loan_file_id = %s",
+    documents = db.query(
+        "SELECT id, doc_type FROM document WHERE loan_file_id = %s ORDER BY id",
         (loan_id,),
     )
-
-    present_types = {r["doc_type"] for r in present}
-    missing = [r["doc_type"] for r in required if r["doc_type"] not in present_types]
+    verdict = checklist.evaluate(loan["product"], _required_types(loan["product"]), documents)
 
     return {
         "loan_file_id": loan_id,
         "reference": loan["reference"],
         "product": loan["product"],
-        "missing": missing,
+        **verdict,
     }
+
+
+def _required_types(product: str | None) -> list[str]:
+    if product is None:
+        return []
+    rows = db.query(
+        "SELECT doc_type FROM checklist_item WHERE product = %s AND required = true",
+        (product,),
+    )
+    return [r["doc_type"] for r in rows]
 
 
 @router.get("/{loan_id}/duplicates")
