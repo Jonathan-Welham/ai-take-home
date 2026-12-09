@@ -5,7 +5,7 @@ once case and whitespace are ignored. Filenames are ignored on purpose, since
 browsers rename retried uploads and resubmissions get new names.
 
 This module is pure. Callers load the documents and pass them in, and nothing
-is ever deleted or changed. See notes/DATA-02.md for why fuzzy matching and
+is ever deleted or changed. See docs/DATA-02.md for why fuzzy matching and
 cross-loan-file matching are out of scope.
 """
 

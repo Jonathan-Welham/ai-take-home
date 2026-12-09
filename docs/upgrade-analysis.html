@@ -120,7 +120,7 @@
   <p class="meta">One git worktree + branch per ticket, each worked by its own Claude Haiku 5.5 subagent, in parallel.</p>
 <pre><code>  main (2448ea7)
     ├── API-01   ../moom-ai-take-home-worktrees/API-01   ─┐
-    ├── API-04   ../moom-ai-take-home-worktrees/API-04    │  each: code + tests + notes/&lt;ID&gt;.md
+    ├── API-04   ../moom-ai-take-home-worktrees/API-04    │  each: code + tests + docs/&lt;ID&gt;.md
     ├── DATA-02  ../moom-ai-take-home-worktrees/DATA-02   │  one commit per branch
     ├── PERF-01  ../moom-ai-take-home-worktrees/PERF-01   │
     ├── UI-02    ../moom-ai-take-home-worktrees/UI-02     │
@@ -291,7 +291,7 @@
 
   Measurement: pytest counts psycopg.connect calls (monkeypatched counter, fake connection)
                + a scripted timing (scripts/bench_connections.py) run in the api container, read-only queries.
-  Recorded in notes/PERF-01.md as a before/after table + the "stops being fine" threshold.</code></pre>
+  Recorded in docs/PERF-01.md as a before/after table + the "stops being fine" threshold.</code></pre>
 </section>
 
 <!-- ============================================================ UI-02 -->
