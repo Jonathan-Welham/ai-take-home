@@ -535,7 +535,7 @@
 <!-- ============================================================ OUTCOME -->
 <section id="outcome">
   <h2>Delivery summary</h2>
-  <p class="meta">Every ticket was delivered on its own branch and merged by PR after review. The follow-ups sit on one final branch.</p>
+  <p class="meta">Every ticket was delivered on its own branch and merged by PR after review, including the two follow-up branches.</p>
 <pre><code>  main
    ├─ #1 DATA-02            duplicates detected on read
    ├─ #4 API-04             tolerant model JSON + validation
@@ -545,7 +545,8 @@
    ├─ #7 UI-03-normalize    utils/normalize.ts, tooltips, unit tests
    ├─ #2 UI-02              review panel                        (rebuilt, stacked on PERF-01)
    ├─ #8 CONF-01            needs_review fix
-   └─    FOLLOWUP-extras    notes → docs/, panel tooltips, this page   ← open</code></pre>
+   ├─ #9 FOLLOWUP-extras    notes → docs/, panel tooltips, this page
+   └─ #10 fix/offline-extraction-coverage   offline extractor covers all 20 fields</code></pre>
   <table>
     <tr><th>Branch</th><th>PR</th><th>Status</th><th>Write-up</th></tr>
     <tr><td>DATA-02</td><td>#1</td><td><span class="tag m">merged</span></td><td><code>docs/DATA-02.md</code></td></tr>
@@ -556,13 +557,14 @@
     <tr><td>UI-03</td><td>#6</td><td><span class="tag m">merged</span></td><td><code>docs/UI-03.md</code></td></tr>
     <tr><td>UI-03-normalize</td><td>#7</td><td><span class="tag m">merged</span></td><td><code>docs/UI-03.md</code></td></tr>
     <tr><td>CONF-01</td><td>#8</td><td><span class="tag m">merged</span></td><td><code>docs/CONF-01.md</code></td></tr>
-    <tr><td>FOLLOWUP-extras</td><td>—</td><td><span class="tag o">open</span></td><td>this page, <code>docs/UI-02.md</code></td></tr>
+    <tr><td>FOLLOWUP-extras</td><td>#9</td><td><span class="tag m">merged</span></td><td>this page, <code>docs/UI-02.md</code></td></tr>
+    <tr><td>fix/offline-extraction-coverage</td><td>#10</td><td><span class="tag m">merged</span></td><td><code>docs/UI-02.md</code></td></tr>
   </table>
   <h3>Still open</h3>
   <ul>
     <li>No branch has been checked in a browser.</li>
     <li>The UI doesn't yet render API-01's <code>status</code>/<code>reasons</code> or DATA-02's duplicate groups.</li>
-    <li>UI-02 API gaps: offline extractor coverage, an "ran but empty" signal, provenance, a reviewer confirm/correct endpoint, and the extraction race.</li>
+    <li>UI-02 API gaps: a "ran but empty" signal, provenance, a reviewer confirm/correct endpoint, and the extraction race.</li>
     <li>Loan rows aren't keyboard-selectable.</li>
     <li>Defects not covered by any ticket: <code>retry.py</code>, admin auth, CORS, prompt delimiting.</li>
     <li>Long term: a numeric <code>document.confidence</code> column with a backfill, and <code>content_hash</code> for duplicates. Both need a DB owner.</li>
@@ -598,11 +600,12 @@
 <!-- ============================================================ FOLLOWUP -->
 <section id="followup">
   <h2>Follow-up extras</h2>
-  <p class="meta">Branch <code>FOLLOWUP-extras</code> · <span class="tag o">open</span> for review</p>
+  <p class="meta">Branch <code>FOLLOWUP-extras</code> · <span class="tag m">merged</span> PR #9; offline extractor fix <span class="tag m">merged</span> PR #10</p>
   <table>
     <tr><th>Change</th><th>Why</th></tr>
     <tr><td><code>notes/API-01|API-04|DATA-02.md</code> → <code>docs/</code>; references updated</td><td>All ticket write-ups in one place: <code>docs/&lt;ID&gt;.md</code></td></tr>
     <tr><td><code>DocumentDetail</code> Type/Confidence get stored-value tooltips</td><td>The panel matches the list; reviewers see exactly what is stored</td></tr>
+    <tr><td>Offline extractor: extractors for all 20 expected fields, with tests (PR #10)</td><td>"Run extraction" no longer shows mostly "not found" without an API key</td></tr>
     <tr><td>This page: "As delivered" on every ticket, plus summary, CONF-01 and follow-up pages</td><td>Records the direction chosen, the findings and what is still open</td></tr>
   </table>
   <p>Verified: the API suite and web typecheck/unit tests pass on the branch after rebasing onto <code>main</code> (with CONF-01).</p>
