@@ -35,9 +35,8 @@ def classify_document(doc_id: int, conn=None) -> dict | None:
 
     Args:
         doc_id: the primary key of the document to classify.
-        conn: an optional connection from db.session(). When given, the caller
-            owns the transaction and must commit; when omitted, the write
-            commits on its own connection.
+        conn: an optional connection from db.session() to reuse. When omitted,
+            each statement opens and commits on its own connection.
 
     Returns:
         A dict with doc_type and confidence, or None if classification failed.
@@ -130,10 +129,11 @@ def _validate_classification(parsed: dict) -> dict | None:
 def classify_pending(limit: int = 50) -> list[dict]:
     """Classify every document that has not yet been classified.
 
-    Walks the unclassified documents one at a time on a single connection and
-    calls classify_document on each. Each document is committed on its own, so a
-    failure partway through leaves the earlier documents saved and holds row locks
-    only for the duration of one document. Returns a list of the results.
+    Uses one db.session() connection for the whole run instead of two per
+    document. The session autocommits, so each document's UPDATE is saved as soon
+    as it runs and no transaction is held open during a model call. A database
+    error on one document is logged and skipped; the run only stops if the
+    connection itself is lost. Returns the successful results.
     """
     results = []
     with db.session() as conn:
@@ -143,12 +143,22 @@ def classify_pending(limit: int = 50) -> list[dict]:
             conn=conn,
         )
         for row in pending:
-            result = classify_document(row["id"], conn=conn)
-            conn.commit()
+            result = _classify_isolated(row["id"], conn)
             if result is not None:
                 results.append(result)
 
     return results
+
+
+def _classify_isolated(doc_id: int, conn) -> dict | None:
+    """Classify one document, containing database errors to that document."""
+    try:
+        return classify_document(doc_id, conn=conn)
+    except db.DatabaseError:
+        if conn.closed:
+            raise
+        logger.exception("Classification failed for document %s; continuing", doc_id)
+        return None
 
 
 def needs_review(confidence) -> bool:

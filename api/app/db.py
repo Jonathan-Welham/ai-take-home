@@ -13,19 +13,27 @@ from psycopg.rows import dict_row
 from app.config import DATABASE_URL
 
 
-def connect():
+def connect(**options):
     """Open a new database connection with dict-style rows."""
-    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row, **options)
+
+
+# Raised by the driver for any database failure. Re-exported so services can
+# handle it without importing psycopg themselves.
+DatabaseError = psycopg.Error
 
 
 @contextmanager
 def session():
-    """Yield one connection shared by every query passed it via conn=.
+    """Yield one autocommit connection to share across many statements via conn=.
 
-    Commits when the block exits cleanly and rolls back when it raises. Callers
-    that want a shorter transaction can call conn.commit() inside the block.
+    This is the unit of work for batch jobs: one connection instead of one per
+    statement. Each statement commits on its own, so no transaction is held open
+    between statements (for example while waiting on a slow model call), and a
+    failed statement does not poison the ones after it. When several statements
+    must succeed or fail together, wrap them in ``with conn.transaction():``.
     """
-    with connect() as conn:
+    with connect(autocommit=True) as conn:
         yield conn
 
 
@@ -40,8 +48,9 @@ def query(sql: str, params: tuple = (), *, conn=None) -> list[dict]:
 def execute(sql: str, params: tuple = (), *, conn=None) -> None:
     """Run an INSERT/UPDATE/DELETE and commit it.
 
-    When conn is given, the statement joins that connection's transaction and
-    is not committed here; the owner of the connection decides when to commit.
+    When conn is given, the statement runs on that connection and is not
+    committed here: a session() connection autocommits, and inside
+    conn.transaction() the transaction block owns the commit.
     """
     if conn is not None:
         _run(conn, sql, params)

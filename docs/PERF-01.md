@@ -55,30 +55,50 @@ Connection overhead is 0.3 s locally (under 1%) and 1.7–4.25 s remotely (4–1
 Connection cost is noise next to the model call. Model latency would dominate the
 optimisation budget.
 
-## What changed
+## What changed (option B: connection-scoped unit of work)
 
-- `app/db.py`: `session()` yields one connection that commits on success and rolls
-  back on exception. `query()` and `execute()` take an optional `conn=`. Without it
-  they behave as before.
-- `app/services/classifier.py`: `classify_document(doc_id, conn=None)` passes `conn`
-  through. `classify_pending` opens one session and commits after each document.
+```
+before:  classify_pending ─▶ query() ─▶ connect ┐
+                             per doc: query()  ─▶ connect ├─ 85 connections
+                                      execute()─▶ connect ┘
 
-### Transaction granularity
+after:   classify_pending ─▶ with db.session() as conn   (1 autocommit connection)
+                               ├─ query(…, conn=conn)          pending list
+                               └─ per doc, isolated:
+                                    query(…, conn=conn)        read document
+                                    classify (offline or model) no transaction open
+                                    execute(…, conn=conn)      UPDATE, commits itself
+                                    db.DatabaseError → log, skip doc, continue
+                                    connection lost  → stop the batch
+```
 
-Each document is committed separately, not the whole batch in one transaction:
+- `app/db.py`: `session()` yields one **autocommit** connection. `query()` and
+  `execute()` take an optional `conn=`; without it they behave exactly as before.
+  `DatabaseError` re-exports `psycopg.Error` so services don't import the driver.
+  Callers needing several statements to commit together use
+  `with conn.transaction():` on the session connection (UI-02 uses this).
+- `app/services/classifier.py`: `classify_document(doc_id, conn=None)` passes
+  `conn` through. `classify_pending` opens one session and runs each document
+  through `_classify_isolated`.
 
-- **Failure isolation.** If one document raises, only its uncommitted write is lost.
-  Documents already classified stay saved.
-- **Lock duration.** Each `UPDATE` holds its row lock only until that document's
-  commit. One batch transaction would hold locks on every classified row for the
-  whole batch. With the live model that is about 42 s, during which a reviewer
-  editing one of those rows would be blocked.
-- **Atomicity per document.** The `SELECT` and the `UPDATE` for one document now
-  share a transaction. Before, they were on different connections.
+### Why autocommit, not one transaction per document
 
-A trade-off: with the live model, the `SELECT` opens a transaction that stays idle
-for the duration of the model call (about 1 s). A plain `SELECT` takes no row locks,
-so this does not block anything. It is an accepted cost.
+The first version shared one connection but left a transaction open from each
+document's `SELECT` to its commit. Two problems came up in review:
+
+- **Idle transaction during the model call.** On the live path, every document held
+  an open transaction for the ~1 s model call. Autocommit means the `SELECT` commits
+  immediately; nothing is open while waiting on the model.
+- **One failure stopped the batch.** There was no per-document error handling, and a
+  failed statement aborts the open transaction. Now each document is isolated: a
+  `DatabaseError` is logged and the batch moves on, and with autocommit a failed
+  statement leaves the connection usable. If the connection itself is lost
+  (`conn.closed`), the batch stops rather than logging 40 identical failures.
+
+Read and write for one document are not atomic, and do not need to be: the model
+call sits between them, so holding a transaction across them would only reintroduce
+the idle-transaction problem. The `UPDATE` is a single statement and is atomic on
+its own.
 
 ## Before and after
 
@@ -89,12 +109,20 @@ so this does not block anything. It is an accepted cost.
 | Connection setup cost, remote at 20 ms (assumed) | ≈ 1.7 s | ≈ 20 ms |
 | Connection setup cost, remote at 50 ms (assumed) | ≈ 4.25 s | ≈ 50 ms |
 | Statements per click | 85 | 85 (same) |
-| Commits per click | 42 | 42 (same granularity) |
-| Read and write for one document | Separate connections | One transaction |
+| Commits per click | 42 | 42 (one per UPDATE, autocommit) |
+| Transaction open during model call | No | No |
+| One document fails | Batch stops | Logged, batch continues |
 
-The connection count is verified by `api/tests/test_db_connections.py`, which uses a
-counting fake for `psycopg.connect`: 2 × 42 for per-document calls, 1 for
-`classify_pending`. The "after" latency figures are derived from the local
+`api/tests/test_db_connections.py` uses a counting fake for `psycopg.connect` and
+checks:
+
+- 2 × 42 connections for per-document calls, 1 for `classify_pending`;
+- the session connection is opened with `autocommit=True`;
+- one failing document is skipped and the other 41 are classified;
+- a lost connection stops the batch.
+
+Full suite: `78 passed` (`docker compose exec api pytest`, run against a copy of
+this branch). The "after" latency figures are derived from the local
 measurement, not timed end to end. Timing the real classify path would mean writing
 to the live database, which this ticket does not allow.
 
