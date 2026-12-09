@@ -27,16 +27,44 @@ export type Missing = {
   missing: string[];
 };
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+const NETWORK_MESSAGE = "Can't reach the server. Check that the API is running.";
+const SERVER_MESSAGE = "The server had a problem. Try again in a moment.";
+const NOT_FOUND_MESSAGE = "Not found";
+const UNEXPECTED_MESSAGE = "Something went wrong. Try again.";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function messageForStatus(status: number): string {
+  if (status === 404) return NOT_FOUND_MESSAGE;
+  if (status >= 500) return SERVER_MESSAGE;
+  return `Request failed (${status}).`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, init);
+  } catch {
+    throw new ApiError(0, NETWORK_MESSAGE);
+  }
+  if (!res.ok) throw new ApiError(res.status, messageForStatus(res.status));
   return res.json();
 }
 
-async function post<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method: "POST" });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+const get = <T>(path: string) => request<T>(path);
+
+const post = <T>(path: string) => request<T>(path, { method: "POST" });
+
+export function describeError(e: unknown): string {
+  return e instanceof ApiError ? e.message : UNEXPECTED_MESSAGE;
 }
 
 export const listLoans = () => get<Loan[]>("/loans");

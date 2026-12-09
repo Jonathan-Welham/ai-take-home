@@ -1,47 +1,80 @@
 import type { Doc, Missing } from "../lib/api";
+import { formatConfidence, formatDocType } from "../lib/format";
+import Pill from "./Pill";
+import StatusMessage from "./StatusMessage";
+
+export type Detail =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; documents: Doc[]; missing: Missing };
 
 export default function DocumentList({
-  docs,
-  missing,
+  detail,
+  onRetry,
 }: {
-  docs: Doc[];
-  missing: Missing | null;
+  detail: Detail | null;
+  onRetry: () => void;
 }) {
   return (
     <div className="card">
       <h2>Documents</h2>
-      {missing && missing.missing.length > 0 && (
+      {detail === null && (
+        <StatusMessage kind="empty" message="Select a loan file to see its documents." />
+      )}
+      {detail?.status === "loading" && (
+        <StatusMessage kind="loading" message="Loading documents…" />
+      )}
+      {detail?.status === "error" && (
+        <StatusMessage kind="error" message={detail.message} onRetry={onRetry} />
+      )}
+      {detail?.status === "ready" && (
+        <DocumentsReady documents={detail.documents} missing={detail.missing} />
+      )}
+    </div>
+  );
+}
+
+function DocumentsReady({ documents, missing }: { documents: Doc[]; missing: Missing }) {
+  return (
+    <>
+      {missing.missing.length > 0 && (
         <div className="bar">
           <span style={{ color: "var(--muted)", fontSize: 12 }}>Missing:</span>
           {missing.missing.map((m) => (
-            <span key={m} className="pill miss">{m}</span>
+            <Pill key={m} tone="warn">{formatDocType(m)}</Pill>
           ))}
         </div>
       )}
-      {docs.length === 0 ? (
-        <div className="empty">Select a loan file.</div>
+      {documents.length === 0 ? (
+        <StatusMessage kind="empty" message="No documents on this file yet." />
       ) : (
         <table>
           <thead>
             <tr>
               <th>File</th>
               <th>Type</th>
-              <th>Conf.</th>
+              <th className="num">Conf.</th>
             </tr>
           </thead>
           <tbody>
-            {docs.map((d) => (
-              <tr key={d.id}>
-                <td><code>{d.filename}</code></td>
-                <td>
-                  {d.doc_type ?? <span className="pill none">unclassified</span>}
-                </td>
-                <td><code>{d.confidence ?? "-"}</code></td>
-              </tr>
-            ))}
+            {documents.map((d) => {
+              const confidence = formatConfidence(d.confidence);
+              return (
+                <tr key={d.id}>
+                  <td><code>{d.filename}</code></td>
+                  <td className={d.doc_type === null ? "muted" : undefined}>
+                    {formatDocType(d.doc_type)}
+                  </td>
+                  <td className={`num${confidence.value === null ? " muted" : ""}`}>
+                    {confidence.label}
+                    {confidence.isLow && <Pill tone="warn">Low</Pill>}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
-    </div>
+    </>
   );
 }
