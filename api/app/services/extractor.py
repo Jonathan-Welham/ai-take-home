@@ -25,6 +25,14 @@ logger = logging.getLogger(__name__)
 _client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if USE_LIVE_MODEL else None
 
 
+class DocumentNotFoundError(Exception):
+    """The document to extract from does not exist."""
+
+
+class DocumentNotClassifiedError(Exception):
+    """The document has no type yet, so there is no field list to extract."""
+
+
 def parse_model_json(raw: str) -> dict:
     """Legacy wrapper: return the JSON object in a model reply, or {} if none.
 
@@ -38,35 +46,46 @@ def parse_model_json(raw: str) -> dict:
 
 
 def extract_fields(doc_id: int) -> dict:
-    """Extract the configured fields for one document.
+    """Extract the configured fields for one document, replacing any earlier run.
 
-    Skips documents that have not been classified yet, since which fields to
-    ask for depends on the document type.
+    Raises DocumentNotFoundError or DocumentNotClassifiedError before doing any
+    work, since which fields to ask for depends on the document type. Raises
+    ModelResponseError (from the live path) before anything is written.
     """
     rows = db.query(
         "SELECT id, doc_type, content FROM document WHERE id = %s", (doc_id,)
     )
     if not rows:
-        return {}
+        raise DocumentNotFoundError(doc_id)
 
     doc = rows[0]
     if not doc["doc_type"]:
-        logger.info("Document %s is not classified yet, skipping extraction", doc_id)
-        return {}
+        raise DocumentNotClassifiedError(doc_id)
 
     if USE_LIVE_MODEL:
         fields = _extract_with_model(doc)
     else:
         fields = offline.extract(doc["doc_type"], doc["content"])
 
-    for name, value in fields.items():
-        db.execute(
-            """INSERT INTO extraction (document_id, field_name, field_value)
-                    VALUES (%s, %s, %s)""",
-            (doc_id, name, None if value is None else str(value)),
-        )
-
+    _replace_extractions(doc_id, fields)
     return fields
+
+
+def _replace_extractions(doc_id: int, fields: dict) -> None:
+    """Swap a document's stored fields for the new ones atomically.
+
+    One session connection, one transaction: readers see either the old run or
+    the new one, never a mix or an empty gap.
+    """
+    with db.session() as conn, conn.transaction():
+        db.execute("DELETE FROM extraction WHERE document_id = %s", (doc_id,), conn=conn)
+        for name, value in fields.items():
+            db.execute(
+                """INSERT INTO extraction (document_id, field_name, field_value)
+                        VALUES (%s, %s, %s)""",
+                (doc_id, name, None if value is None else str(value)),
+                conn=conn,
+            )
 
 
 def _extract_with_model(doc: dict) -> dict:

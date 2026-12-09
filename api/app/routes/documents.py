@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app import db
+from app.prompts import FIELDS_BY_TYPE
 from app.services import classifier, extractor
 from app.services.model_json import ModelResponseError
 
@@ -28,14 +29,16 @@ def list_documents(loan_file_id: int | None = None):
 
 @router.get("/{doc_id}")
 def get_document(doc_id: int):
-    """Return one document with its extracted fields."""
+    """Return one document with its extracted fields and the fields its type expects."""
     rows = db.query("SELECT * FROM document WHERE id = %s", (doc_id,))
     if not rows:
         raise HTTPException(status_code=404, detail="document not found")
 
     doc = rows[0]
+    doc["expected_fields"] = FIELDS_BY_TYPE.get(doc["doc_type"], [])
     doc["extractions"] = db.query(
-        "SELECT field_name, field_value FROM extraction WHERE document_id = %s",
+        """SELECT field_name, field_value, extracted_at
+             FROM extraction WHERE document_id = %s ORDER BY id""",
         (doc_id,),
     )
     return doc
@@ -52,9 +55,13 @@ def classify(doc_id: int):
 
 @router.post("/{doc_id}/extract")
 def extract(doc_id: int):
-    """Extract fields from one already-classified document."""
+    """Extract fields from one classified document, replacing any earlier run."""
     try:
         return extractor.extract_fields(doc_id)
+    except extractor.DocumentNotFoundError:
+        raise HTTPException(status_code=404, detail="document not found")
+    except extractor.DocumentNotClassifiedError:
+        raise HTTPException(status_code=409, detail="document is not classified")
     except ModelResponseError:
         raise HTTPException(status_code=502, detail="extraction failed")
 

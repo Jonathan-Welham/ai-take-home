@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import LoanList from "./components/LoanList";
 import DocumentList, { type Detail } from "./components/DocumentList";
+import DocumentDetail from "./components/DocumentDetail";
 import {
   listLoans,
   getLoan,
@@ -14,6 +15,7 @@ export default function App() {
   const [loans, setLoans] = useState<Loan[] | null>(null);
   const [loansError, setLoansError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [selectedDocId, setSelectedDocId] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [detailReloads, setDetailReloads] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -51,6 +53,11 @@ export default function App() {
   }, [selected, detailReloads]);
 
   const reloadDetail = () => setDetailReloads((n) => n + 1);
+
+  function selectLoan(id: number) {
+    setSelected(id);
+    setSelectedDocId(null);
+  }
 
   async function runClassifier() {
     setBusy(true);
@@ -99,10 +106,19 @@ export default function App() {
           error={loansError}
           onRetry={loadLoans}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={selectLoan}
         />
-        <DocumentList detail={detail} onRetry={reloadDetail} />
+        <DocumentList
+          detail={detail}
+          onRetry={reloadDetail}
+          selectedDocId={selectedDocId}
+          onSelectDoc={setSelectedDocId}
+        />
       </div>
+
+      {selectedDocId !== null && (
+        <DocumentDetail key={`${selectedDocId}-${detailReloads}`} docId={selectedDocId} />
+      )}
     </div>
   );
 }

@@ -20,6 +20,18 @@ export type Doc = {
   classified_at: string | null;
 };
 
+export type Extraction = {
+  field_name: string;
+  field_value: string | null;
+  extracted_at: string;
+};
+
+export type DocumentDetail = Doc & {
+  content: string;
+  expected_fields: string[];
+  extractions: Extraction[];
+};
+
 export type Missing = {
   loan_file_id: number;
   reference: string;
@@ -71,6 +83,9 @@ export const listLoans = () => get<Loan[]>("/loans");
 export const getLoan = (id: number) =>
   get<Loan & { documents: Doc[] }>(`/loans/${id}`);
 export const getMissing = (id: number) => get<Missing>(`/loans/${id}/missing`);
+export const getDocument = (id: number) => get<DocumentDetail>(`/documents/${id}`);
+export const extractDocument = (id: number) =>
+  post<Record<string, string | null>>(`/documents/${id}/extract`);
 export type ClassifyResult = { doc_type: string | null; confidence: number | null };
 
 export const classifyDoc = (id: number) =>

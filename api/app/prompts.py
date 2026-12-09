@@ -21,6 +21,18 @@ DOC_TYPES = [
     "other",
 ]
 
+# The fields extraction asks for, per document type. Types not listed here get
+# a generic summary request in the prompt and no expected fields in the API.
+FIELDS_BY_TYPE: dict[str, list[str]] = {
+    "pay_stub": ["employer", "gross_pay", "net_pay", "period_end"],
+    "w2": ["employer", "wages", "tax_year"],
+    "bank_statement": ["institution", "ending_balance", "account_last4"],
+    "photo_id": ["full_name", "date_of_birth", "expires"],
+    "homeowners_insurance": ["policy_number", "coverage_amount", "annual_premium"],
+    "property_tax_bill": ["parcel", "annual_tax"],
+    "counseling_certificate": ["agency", "completed_on"],
+}
+
 
 def build_classification_prompt(filename: str, content: str) -> str:
     """Build the full classification prompt for a single document.
@@ -113,17 +125,7 @@ def build_extraction_prompt(doc_type: str, content: str) -> str:
     Which fields get requested depends on the document type. Types that are not
     listed get a generic instruction.
     """
-    fields_by_type = {
-        "pay_stub": ["employer", "gross_pay", "net_pay", "period_end"],
-        "w2": ["employer", "wages", "tax_year"],
-        "bank_statement": ["institution", "ending_balance", "account_last4"],
-        "photo_id": ["full_name", "date_of_birth", "expires"],
-        "homeowners_insurance": ["policy_number", "coverage_amount", "annual_premium"],
-        "property_tax_bill": ["parcel", "annual_tax"],
-        "counseling_certificate": ["agency", "completed_on"],
-    }
-
-    wanted = fields_by_type.get(doc_type, ["summary"])
+    wanted = FIELDS_BY_TYPE.get(doc_type, ["summary"])
     field_list = "\n".join(f"  - {f}" for f in wanted)
 
     return f"""You are extracting structured fields from a mortgage loan document.

@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import type { Doc, Missing } from "../lib/api";
 import { formatConfidence, formatDocType } from "../lib/format";
 import Pill from "./Pill";
@@ -8,13 +9,17 @@ export type Detail =
   | { status: "error"; message: string }
   | { status: "ready"; documents: Doc[]; missing: Missing };
 
+type Selection = { selectedDocId: number | null; onSelectDoc: (id: number) => void };
+
 export default function DocumentList({
   detail,
   onRetry,
+  selectedDocId,
+  onSelectDoc,
 }: {
   detail: Detail | null;
   onRetry: () => void;
-}) {
+} & Selection) {
   return (
     <div className="card">
       <h2>Documents</h2>
@@ -28,13 +33,29 @@ export default function DocumentList({
         <StatusMessage kind="error" message={detail.message} onRetry={onRetry} />
       )}
       {detail?.status === "ready" && (
-        <DocumentsReady documents={detail.documents} missing={detail.missing} />
+        <DocumentsReady
+          documents={detail.documents}
+          missing={detail.missing}
+          selectedDocId={selectedDocId}
+          onSelectDoc={onSelectDoc}
+        />
       )}
     </div>
   );
 }
 
-function DocumentsReady({ documents, missing }: { documents: Doc[]; missing: Missing }) {
+function activateOnEnterOrSpace(event: KeyboardEvent, activate: () => void) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  activate();
+}
+
+function DocumentsReady({
+  documents,
+  missing,
+  selectedDocId,
+  onSelectDoc,
+}: { documents: Doc[]; missing: Missing } & Selection) {
   return (
     <>
       {missing.missing.length > 0 && (
@@ -60,7 +81,14 @@ function DocumentsReady({ documents, missing }: { documents: Doc[]; missing: Mis
             {documents.map((d) => {
               const confidence = formatConfidence(d.confidence);
               return (
-                <tr key={d.id}>
+                <tr
+                  key={d.id}
+                  className={selectedDocId === d.id ? "sel" : undefined}
+                  tabIndex={0}
+                  aria-current={selectedDocId === d.id ? "true" : undefined}
+                  onClick={() => onSelectDoc(d.id)}
+                  onKeyDown={(event) => activateOnEnterOrSpace(event, () => onSelectDoc(d.id))}
+                >
                   <td><code>{d.filename}</code></td>
                   <td className={d.doc_type === null ? "muted" : undefined}>
                     {formatDocType(d.doc_type)}
