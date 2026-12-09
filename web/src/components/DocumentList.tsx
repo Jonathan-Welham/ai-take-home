@@ -1,5 +1,5 @@
 import type { Doc, Missing } from "../lib/api";
-import { formatConfidence, formatDocType } from "../lib/format";
+import { confidenceTitle, formatConfidence, formatDocType, storedTitle } from "../lib/format";
 import Pill from "./Pill";
 import StatusMessage from "./StatusMessage";
 
@@ -40,9 +40,12 @@ function DocumentsReady({ documents, missing }: { documents: Doc[]; missing: Mis
       {missing.missing.length > 0 && (
         <div className="bar">
           <span style={{ color: "var(--muted)", fontSize: 12 }}>Missing:</span>
-          {missing.missing.map((m) => (
-            <Pill key={m} tone="warn">{formatDocType(m)}</Pill>
-          ))}
+          {missing.missing.map((m) => {
+            const label = formatDocType(m);
+            return (
+              <Pill key={m} tone="warn" title={storedTitle(m, label)}>{label}</Pill>
+            );
+          })}
         </div>
       )}
       {documents.length === 0 ? (
@@ -58,14 +61,21 @@ function DocumentsReady({ documents, missing }: { documents: Doc[]; missing: Mis
           </thead>
           <tbody>
             {documents.map((d) => {
+              const docType = formatDocType(d.doc_type);
               const confidence = formatConfidence(d.confidence);
               return (
                 <tr key={d.id}>
                   <td><code>{d.filename}</code></td>
-                  <td className={d.doc_type === null ? "muted" : undefined}>
-                    {formatDocType(d.doc_type)}
+                  <td
+                    className={d.doc_type === null ? "muted" : undefined}
+                    title={storedTitle(d.doc_type, docType)}
+                  >
+                    {docType}
                   </td>
-                  <td className={`num${confidence.value === null ? " muted" : ""}`}>
+                  <td
+                    className={`num${confidence.value === null ? " muted" : ""}`}
+                    title={confidenceTitle(confidence)}
+                  >
                     {confidence.label}
                     {confidence.isLow && <Pill tone="warn">Low</Pill>}
                   </td>

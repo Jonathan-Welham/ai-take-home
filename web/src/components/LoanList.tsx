@@ -1,5 +1,5 @@
 import type { Loan } from "../lib/api";
-import { formatProduct, formatStatus } from "../lib/format";
+import { formatProduct, formatStatus, storedTitle } from "../lib/format";
 import Pill from "./Pill";
 import StatusMessage from "./StatusMessage";
 
@@ -47,8 +47,16 @@ export default function LoanList({
                 >
                   <td><code>{l.reference}</code></td>
                   <td>{l.borrower_name}</td>
-                  <td><Pill tone={product.tone}>{product.label}</Pill></td>
-                  <td><Pill tone={status.tone}>{status.label}</Pill></td>
+                  <td>
+                    <Pill tone={product.tone} title={storedTitle(product.raw, product.label)}>
+                      {product.label}
+                    </Pill>
+                  </td>
+                  <td>
+                    <Pill tone={status.tone} title={storedTitle(status.raw, status.label)}>
+                      {status.label}
+                    </Pill>
+                  </td>
                   <td className="num">{l.document_count}</td>
                 </tr>
               );
