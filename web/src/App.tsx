@@ -1,39 +1,61 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import LoanList from "./components/LoanList";
-import DocumentList from "./components/DocumentList";
+import DocumentList, { type Detail } from "./components/DocumentList";
 import {
   listLoans,
   getLoan,
   getMissing,
   classifyPending,
+  describeError,
   type Loan,
-  type Doc,
-  type Missing,
 } from "./lib/api";
 
 export default function App() {
-  const [loans, setLoans] = useState<Loan[]>([]);
+  const [loans, setLoans] = useState<Loan[] | null>(null);
+  const [loansError, setLoansError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [docs, setDocs] = useState<Doc[]>([]);
-  const [missing, setMissing] = useState<Missing | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailReloads, setDetailReloads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    listLoans().then(setLoans).catch((e) => setError(String(e)));
+  const loadLoans = useCallback(() => {
+    setLoansError(null);
+    return listLoans()
+      .then(setLoans)
+      .catch((e) => setLoansError(describeError(e)));
   }, []);
 
   useEffect(() => {
-    if (selected === null) return;
-    getLoan(selected).then((l) => setDocs(l.documents)).catch(() => setDocs([]));
-    getMissing(selected).then(setMissing).catch(() => setMissing(null));
-  }, [selected]);
+    loadLoans();
+  }, [loadLoans]);
+
+  useEffect(() => {
+    if (selected === null) {
+      setDetail(null);
+      return;
+    }
+    let current = true;
+    setDetail({ status: "loading" });
+    Promise.all([getLoan(selected), getMissing(selected)])
+      .then(([loan, missing]) => {
+        if (current) setDetail({ status: "ready", documents: loan.documents, missing });
+      })
+      .catch((e) => {
+        if (current) setDetail({ status: "error", message: describeError(e) });
+      });
+    return () => {
+      current = false;
+    };
+  }, [selected, detailReloads]);
+
+  const reloadDetail = () => setDetailReloads((n) => n + 1);
 
   async function runClassifier() {
     setBusy(true);
     setResult(null);
-    setError(null);
+    setActionError(null);
     try {
       const { classified } = await classifyPending();
       // Say what happened. Most of what this changes is not on screen -- the
@@ -46,13 +68,10 @@ export default function App() {
               classified.length === 1 ? "" : "s"
             }.`
       );
-      if (selected !== null) {
-        const l = await getLoan(selected);
-        setDocs(l.documents);
-      }
-      setLoans(await listLoans());
+      reloadDetail();
+      await loadLoans();
     } catch (e) {
-      setError(String(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -66,22 +85,23 @@ export default function App() {
         checked against a per-product checklist.
       </p>
 
-      {error && (
-        <div className="card" style={{ marginBottom: 18, padding: "12px 14px" }}>
-          <code>{error}</code>
-        </div>
-      )}
-
       <div className="actions">
         <button onClick={runClassifier} disabled={busy}>
           {busy ? "Classifying…" : "Classify unclassified documents"}
         </button>
         {result && <span className="result">{result}</span>}
+        {actionError && <span className="result error" role="alert">{actionError}</span>}
       </div>
 
       <div className="grid">
-        <LoanList loans={loans} selected={selected} onSelect={setSelected} />
-        <DocumentList docs={docs} missing={missing} />
+        <LoanList
+          loans={loans}
+          error={loansError}
+          onRetry={loadLoans}
+          selected={selected}
+          onSelect={setSelected}
+        />
+        <DocumentList detail={detail} onRetry={reloadDetail} />
       </div>
     </div>
   );

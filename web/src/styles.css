@@ -33,9 +33,17 @@ tbody tr:hover td { background: #f2f6f9; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .pill { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 2px;
   background: #eceff2; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.pill.miss { background: #f6e6dd; color: var(--warn); }
-.pill.none { background: #fbeaea; color: #9b3b3b; }
-.empty { padding: 18px 14px; color: var(--muted); }
+.pill.muted { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.pill.warn { background: #f6e6dd; color: var(--warn); }
+.pill.danger { background: #fbeaea; color: #9b3b3b; }
+.pill.ok { background: #e4f1e8; color: #2d6a43; }
+td .pill { margin-left: 6px; }
+.muted { color: var(--muted); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.status { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 18px 14px; color: var(--muted); }
+.status.error { color: #9b3b3b; }
+.status.loading { font-style: italic; }
 button { font: inherit; padding: 6px 12px; border: 1px solid var(--line);
   background: #fff; border-radius: 3px; cursor: pointer; }
 button:hover { background: #f2f6f9; }
@@ -44,3 +52,4 @@ button:hover { background: #f2f6f9; }
 .actions { display: flex; align-items: center; gap: 12px; margin-bottom: 14px;
   min-height: 32px; flex-wrap: wrap; }
 .result { font-size: 13px; color: var(--muted); }
+.result.error { color: #9b3b3b; }
