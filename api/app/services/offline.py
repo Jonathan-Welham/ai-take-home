@@ -11,6 +11,7 @@ the application usable end to end without an API key.
 """
 
 import re
+from collections.abc import Callable
 
 # Ordered most specific first. The first rule whose keywords all appear wins,
 # so 'w2' has to be checked before the generic wage keywords.
@@ -60,42 +61,112 @@ def classify(content: str) -> tuple[str, float]:
     return "other", _CONFIDENCE["other"]
 
 
-# Field patterns, by document type. Only the fields that are reliably findable
-# with a regex are here; the model path asks for more.
-_PATTERNS: dict[str, dict[str, str]] = {
+_DATE = r"(\d{1,2}/\d{1,2}/\d{4})"
+_MONEY = r"([\d,]+\.\d{2})"
+_AMOUNT = r"([\d,]+(?:\.\d{2})?)"
+
+
+def _lines(content: str) -> list[str]:
+    return [ln.strip() for ln in (content or "").splitlines() if ln.strip()]
+
+
+def _first_line(content: str) -> str | None:
+    """Issuer name: documents open with the institution or employer."""
+    lines = _lines(content)
+    return lines[0] if lines else None
+
+
+def _line_after_header(content: str) -> str | None:
+    """Holder name on an ID: the line right after the 'driver license' header."""
+    lines = _lines(content)
+    for i, line in enumerate(lines[:-1]):
+        if re.search(r"driver licen[sc]e|identification card", line, re.IGNORECASE):
+            return lines[i + 1]
+    return None
+
+
+def _w2_employer(content: str) -> str | None:
+    """Explicit 'Employer X', else the all-caps name line following the wages."""
+    match = re.search(r"employer[:\s]+(.+)", content or "", re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    lines = _lines(content)
+    for i, line in enumerate(lines):
+        if re.match(r"wages", line, re.IGNORECASE) and i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if nxt.isupper() and not re.search(r"\d", nxt):
+                return nxt
+    return None
+
+
+# Field extractors, by document type. Each field is a regex (first group is the
+# value) or a callable taking the content. Several regexes are tried in order,
+# so one field can cover the layout variants seen in real documents.
+_Extractor = str | tuple[str, ...] | Callable[[str], str | None]
+_PATTERNS: dict[str, dict[str, _Extractor]] = {
     "pay_stub": {
-        "gross_pay": r"gross(?:\s+pay)?[:\s]+([\d,]+\.\d{2})",
-        "net_pay": r"net(?:\s+pay)?[:\s]+([\d,]+\.\d{2})",
+        "employer": _first_line,
+        "gross_pay": rf"(?<!ytd\s)\bgross(?:\s+pay)?[:\s]+{_MONEY}",
+        "net_pay": rf"(?<!ytd\s)\bnet(?:\s+pay)?[:\s]+{_MONEY}",
+        # Last date on the period line, so a range yields its end.
+        "period_end": rf"(?:pay\s+period|period(?:\s+ending)?|pay\s+date)[^\n]*?{_DATE}[^\n\d/]*$",
+    },
+    "w2": {
+        "employer": _w2_employer,
+        "wages": rf"wages[^\d]{{0,40}}{_MONEY}",
+        "tax_year": r"(?:w-?2|wage and tax statement)[^\n\d]*(20\d{2})",
     },
     "bank_statement": {
-        "ending_balance": r"ending\s+balance[:\s]+([\d,]+\.\d{2})",
+        "institution": _first_line,
+        "ending_balance": (
+            rf"ending(?:\s+balance)?[:\s]+{_MONEY}",
+            rf"(?<!beginning\s)balance[:\s]+{_MONEY}",
+        ),
         "account_last4": r"(?:ending|\*{2,})\s*(\d{4})\b",
+    },
+    "photo_id": {
+        "full_name": _line_after_header,
+        "date_of_birth": rf"dob[:\s]+{_DATE}",
+        "expires": rf"\bexp(?:ires?)?[:\s]+{_DATE}",
     },
     "homeowners_insurance": {
         "policy_number": r"policy\s*(?:no\.?|number)?[:\s]*([A-Z]{2}-?\d{4,})",
+        "coverage_amount": rf"(?:coverage(?:\s+a)?|dwelling(?:\s+coverage)?)[:\s]+{_AMOUNT}",
+        "annual_premium": rf"premium[:\s]+{_AMOUNT}",
     },
     "property_tax_bill": {
-        "parcel": r"parcel[:\s]+([\d\-]+)",
+        "parcel": r"(?:parcel|pin)[:\s]+([\d\-]+)",
+        "annual_tax": rf"(?:annual\s+tax|total\s+due|amount|total)[:\s]+{_MONEY}",
     },
-    "w2": {
-        "wages": r"wages[^\d]{0,40}([\d,]+\.\d{2})",
+    "counseling_certificate": {
+        "agency": r"agency[:\s]+(.+)",
+        "completed_on": rf"(?:completed|date)[:\s]+{_DATE}",
     },
 }
 
 
-def extract(doc_type: str, content: str) -> dict:
-    """Pull whatever fields the regexes can find for this document type.
+def _find(extractor: _Extractor, content: str) -> str | None:
+    if callable(extractor):
+        return extractor(content)
+    for pattern in (extractor,) if isinstance(extractor, str) else extractor:
+        match = re.search(pattern, content, re.IGNORECASE | re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    return None
 
-    Returns a dict of field name to string value. Fields that do not match are
+
+def extract(doc_type: str, content: str) -> dict:
+    """Pull whatever fields the extractors can find for this document type.
+
+    Returns a dict of field name to string value. Fields that are not found are
     left out entirely rather than set to None -- a missing key and a null value
     mean different things downstream.
     """
-    patterns = _PATTERNS.get(doc_type, {})
     found = {}
 
-    for field, pattern in patterns.items():
-        match = re.search(pattern, content or "", re.IGNORECASE)
-        if match:
-            found[field] = match.group(1).replace(",", "")
+    for field, extractor in _PATTERNS.get(doc_type, {}).items():
+        value = _find(extractor, content or "")
+        if value:
+            found[field] = value.replace(",", "") if re.fullmatch(r"[\d,.]+", value) else value
 
     return found
